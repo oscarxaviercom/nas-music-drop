@@ -34,31 +34,8 @@ object DeezerPlatformService : ExternalPlatformService {
         return null
     }
 
-    private fun followRedirects(startUrl: String): String {
-        var currentUrl = startUrl
-        var redirects = 0
-        while (redirects < 6) {
-            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 8000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-            }
-            try {
-                val status = conn.responseCode
-                if (status in 300..399) {
-                    val newUrl = conn.getHeaderField("Location") ?: break
-                    currentUrl = newUrl
-                    redirects++
-                } else {
-                    break
-                }
-            } finally {
-                conn.disconnect()
-            }
-        }
-        return currentUrl
-    }
+    private fun followRedirects(startUrl: String): String =
+        com.nasmusicdrop.app.data.network.HttpClientHelper.followRedirects(startUrl)
 
     override suspend fun resolveUrl(rawUrl: String): ExternalResult = withContext(Dispatchers.IO) {
         val extracted = extractUrlFromText(rawUrl) ?: rawUrl.trim()
@@ -217,17 +194,6 @@ object DeezerPlatformService : ExternalPlatformService {
         )
     }
 
-    private fun fetchJson(urlStr: String): JSONObject {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 9000
-            readTimeout = 9000
-            setRequestProperty("User-Agent", "MusicDrop/1.4 (Android)")
-        }
-        try {
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            return JSONObject(body)
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun fetchJson(urlStr: String): JSONObject =
+        com.nasmusicdrop.app.data.network.HttpClientHelper.getJson(urlStr)
 }

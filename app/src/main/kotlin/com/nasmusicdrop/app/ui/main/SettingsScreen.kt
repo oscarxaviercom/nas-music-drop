@@ -837,7 +837,7 @@ fun SettingsScreen(
                         try {
                             val intent = android.content.Intent(
                                 android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse("https://github.com/oscarxaviercom/nas-music-drop")
+                                android.net.Uri.parse("https://ko-fi.com/oscarxavier")
                             )
                             context.startActivity(intent)
                         } catch (_: Exception) {}
@@ -859,6 +859,12 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "☕ ko-fi.com/oscarxavier",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

@@ -251,31 +251,13 @@ object AppleMusicPlatformService : ExternalPlatformService {
         }
     }
 
-    private fun fetchJson(urlStr: String): JSONObject {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 9000
-            readTimeout = 9000
-            setRequestProperty("User-Agent", "MusicDrop/1.4 (Android)")
-        }
-        try {
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            return JSONObject(body)
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun fetchJson(urlStr: String): JSONObject =
+        com.nasmusicdrop.app.data.network.HttpClientHelper.getJson(urlStr)
 
-    private fun fetchHtml(urlStr: String): String {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 9000
-            readTimeout = 9000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-            setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
-        }
-        try {
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
-    }
+    private fun fetchHtml(urlStr: String): String =
+        com.nasmusicdrop.app.data.network.HttpClientHelper.getText(
+            urlStr = urlStr,
+            userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            extraHeaders = mapOf("Accept-Language" to "es-ES,es;q=0.9,en;q=0.8")
+        )
 }

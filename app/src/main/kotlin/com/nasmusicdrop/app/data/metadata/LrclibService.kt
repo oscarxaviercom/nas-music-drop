@@ -100,55 +100,33 @@ object LrclibService {
     }
 
     private fun queryGet(track: String, artist: String): LyricsResult? {
-        var conn: HttpURLConnection? = null
         try {
             val qTrack = URLEncoder.encode(track, "UTF-8")
             val qArtist = URLEncoder.encode(artist, "UTF-8")
-            val url = URL("https://lrclib.net/api/get?artist_name=$qArtist&track_name=$qTrack")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("User-Agent", "NASMusicDrop/1.0 (Android)")
-            }
-
-            if (conn.responseCode == 200) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                return parseLyricsJson(JSONObject(body))
-            }
+            val body = com.nasmusicdrop.app.data.network.HttpClientHelper.getTextIfOk(
+                "https://lrclib.net/api/get?artist_name=$qArtist&track_name=$qTrack",
+                timeoutMs = 5000
+            ) ?: return null
+            return parseLyricsJson(JSONObject(body))
         } catch (e: Exception) {
             Log.d(TAG, "queryGet falló: ${e.message}")
-        } finally {
-            conn?.disconnect()
         }
         return null
     }
 
     private fun querySearch(queryString: String): LyricsResult? {
-        var conn: HttpURLConnection? = null
         try {
-            val url = URL("https://lrclib.net/api/search?$queryString")
-            conn = (url.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 6000
-                readTimeout = 6000
-                setRequestProperty("User-Agent", "NASMusicDrop/1.0 (Android)")
-            }
-
-            if (conn.responseCode == 200) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val arr = JSONArray(body)
-                if (arr.length() > 0) {
-                    // Tomar el primer resultado con letras disponibles
-                    for (i in 0 until arr.length()) {
-                        val obj = arr.getJSONObject(i)
-                        val res = parseLyricsJson(obj)
-                        if (res != null) return res
-                    }
-                }
+            val body = com.nasmusicdrop.app.data.network.HttpClientHelper.getTextIfOk(
+                "https://lrclib.net/api/search?$queryString",
+                timeoutMs = 6000
+            ) ?: return null
+            val arr = JSONArray(body)
+            for (i in 0 until arr.length()) {
+                val res = parseLyricsJson(arr.getJSONObject(i))
+                if (res != null) return res
             }
         } catch (e: Exception) {
             Log.d(TAG, "querySearch falló: ${e.message}")
-        } finally {
-            conn?.disconnect()
         }
         return null
     }
