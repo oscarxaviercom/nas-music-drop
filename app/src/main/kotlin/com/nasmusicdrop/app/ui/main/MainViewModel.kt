@@ -87,6 +87,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val downloadRes = com.nasmusicdrop.app.data.update.AppUpdateManager.downloadAndInstallApk(
                 context = app,
                 apkUrl = info.apkDownloadUrl,
+                expectedSizeBytes = info.apkSizeBytes,
                 onProgress = { pct ->
                     _updateState.value = UpdateUiState.Downloading(info, pct)
                 }

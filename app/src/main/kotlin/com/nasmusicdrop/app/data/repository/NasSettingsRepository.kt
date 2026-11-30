@@ -101,7 +101,8 @@ class NasSettingsRepository private constructor(context: Context) {
             val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
             val encrypted = Base64.encodeToString(cipher.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
             "enc:$iv:$encrypted"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("NasSettingsRepository", "Error cifrando contraseña en Keystore: ${e.message}", e)
             ""
         }
     }
@@ -116,7 +117,8 @@ class NasSettingsRepository private constructor(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
             String(cipher.doFinal(data), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.e("NasSettingsRepository", "Error descifrando contraseña en Keystore: ${e.message}", e)
             ""
         }
     }

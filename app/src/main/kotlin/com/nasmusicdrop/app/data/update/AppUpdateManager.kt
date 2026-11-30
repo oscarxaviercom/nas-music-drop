@@ -114,9 +114,25 @@ object AppUpdateManager {
         }
     }
 
+    fun isAllowedUpdateUrl(urlStr: String): Boolean {
+        return try {
+            val uri = java.net.URI(urlStr)
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase() ?: return false
+            if (scheme != "https") return false
+            host == "github.com" ||
+                host == "objects.githubusercontent.com" ||
+                host == "release-assets.githubusercontent.com" ||
+                host.endsWith(".githubusercontent.com")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun downloadAndInstallApk(
         context: Context,
         apkUrl: String,
+        expectedSizeBytes: Long = 0L,
         onProgress: (Int) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -128,6 +144,9 @@ object AppUpdateManager {
             var currentUrl = apkUrl
             var redirects = 0
             while (redirects < 6) {
+                if (!isAllowedUpdateUrl(currentUrl)) {
+                    throw SecurityException("Untrusted update host: $currentUrl")
+                }
                 conn?.disconnect()
                 val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
@@ -173,6 +192,13 @@ object AppUpdateManager {
                     }
                     output.flush()
                 }
+            }
+
+            if (targetFile.length() <= 0L) {
+                throw IllegalStateException("Downloaded APK is empty")
+            }
+            if (expectedSizeBytes > 0L && targetFile.length() != expectedSizeBytes) {
+                throw IllegalStateException("APK size mismatch: expected $expectedSizeBytes, got ${targetFile.length()}")
             }
 
             onProgress(100)

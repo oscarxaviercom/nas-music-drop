@@ -393,34 +393,37 @@ object SmbNasService {
 
                     onProgress(15, "Verificando estructura de carpetas en el NAS...")
 
+                    val safeBasePath = sanitizeSubPath(config.baseAudioPath)
                     val safeArtist = sanitizeFileName(artistName)
                     val safeTitle = sanitizeFileName(songTitle)
                     val safeAlbum = if (!albumName.isNullOrBlank()) sanitizeFileName(albumName) else safeTitle
 
                     // Reutilizar carpeta de artista existente si coincide sin importar mayúsculas/tildes
                     val resolvedArtistFolder = if (config.folderStructure != "NONE") {
-                        findExistingArtistFolder(share, config.baseAudioPath, artistName) ?: safeArtist
+                        findExistingArtistFolder(share, safeBasePath, artistName) ?: safeArtist
                     } else safeArtist
 
                     val targetDir = when (config.folderStructure) {
-                        "NONE" -> config.baseAudioPath
+                        "NONE" -> safeBasePath
                         "ARTIST_ALBUM" -> if (!albumName.isNullOrBlank()) {
-                            "${config.baseAudioPath}\\$resolvedArtistFolder\\$safeAlbum"
+                            if (safeBasePath.isEmpty()) "$resolvedArtistFolder\\$safeAlbum" else "$safeBasePath\\$resolvedArtistFolder\\$safeAlbum"
                         } else {
-                            "${config.baseAudioPath}\\$resolvedArtistFolder"
+                            if (safeBasePath.isEmpty()) resolvedArtistFolder else "$safeBasePath\\$resolvedArtistFolder"
                         }
                         else -> if (config.organizeByAlbum && !albumName.isNullOrBlank()) {
-                            "${config.baseAudioPath}\\$resolvedArtistFolder\\$safeAlbum"
+                            if (safeBasePath.isEmpty()) "$resolvedArtistFolder\\$safeAlbum" else "$safeBasePath\\$resolvedArtistFolder\\$safeAlbum"
                         } else {
-                            "${config.baseAudioPath}\\$resolvedArtistFolder"
+                            if (safeBasePath.isEmpty()) resolvedArtistFolder else "$safeBasePath\\$resolvedArtistFolder"
                         }
                     }
                     val mp3FileName = if (config.fileNameFormat == "TITLE_ONLY") "$safeTitle.mp3" else "$safeArtist - $safeTitle.mp3"
-                    val targetRemotePath = "$targetDir\\$mp3FileName"
+                    val targetRemotePath = if (targetDir.isEmpty()) mp3FileName else "$targetDir\\$mp3FileName"
 
                     // Asegurar que las carpetas existen
-                    ensureDirectoryExists(share, config.baseAudioPath)
-                    if (targetDir != config.baseAudioPath) {
+                    if (safeBasePath.isNotEmpty()) {
+                        ensureDirectoryExists(share, safeBasePath)
+                    }
+                    if (targetDir.isNotEmpty() && targetDir != safeBasePath) {
                         ensureDirectoryExists(share, targetDir)
                     }
 
@@ -670,7 +673,7 @@ object SmbNasService {
 
     private fun ensureDirectoryExists(share: DiskShare, path: String) {
         val normalized = path.replace('/', '\\')
-        val segments = normalized.split('\\').filter { it.isNotBlank() }
+        val segments = normalized.split('\\').filter { it.isNotBlank() && it != "." && it != ".." }
         var current = ""
         for (seg in segments) {
             current = if (current.isEmpty()) seg else "$current\\$seg"
@@ -753,10 +756,21 @@ object SmbNasService {
         return@withContext null
     }
 
+    fun sanitizeSubPath(rawPath: String): String {
+        return rawPath.replace('/', '\\')
+            .split('\\')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .joinToString("\\") { seg ->
+                seg.replace(Regex("""[/:*?"<>|]"""), "_")
+            }
+    }
+
     fun sanitizeFileName(name: String): String {
-        return name
+        val cleaned = name
             .replace(Regex("""[\\/:*?"<>|]"""), "_")
             .replace(Regex("""\s+"""), " ")
             .trim()
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "Desconocido" else cleaned
     }
 }

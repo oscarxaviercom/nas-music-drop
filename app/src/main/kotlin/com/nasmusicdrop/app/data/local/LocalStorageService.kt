@@ -21,12 +21,30 @@ object LocalStorageService {
         val errorMessage: String? = null
     )
 
+    @Volatile
+    private var cachedMusicRootEntries: List<File>? = null
+    @Volatile
+    private var cachedMusicRootAt: Long = 0L
+    private const val LOCAL_SCAN_CACHE_TTL_MS = 15_000L
+
+    private fun getMusicRootEntries(musicDir: File): List<File> {
+        val now = System.currentTimeMillis()
+        val cached = cachedMusicRootEntries
+        if (cached != null && (now - cachedMusicRootAt) < LOCAL_SCAN_CACHE_TTL_MS) {
+            return cached
+        }
+        val entries = musicDir.listFiles()?.toList() ?: emptyList()
+        cachedMusicRootEntries = entries
+        cachedMusicRootAt = now
+        return entries
+    }
+
     private fun sanitizeFilename(name: String): String {
-        return name
+        val cleaned = name
             .replace(Regex("[\\\\/:*?\"<>|]"), "_")
             .replace(Regex("\\s+"), " ")
             .trim()
-            .ifEmpty { "Desconocido" }
+        return if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") "Desconocido" else cleaned
     }
 
     private fun getRelativeDirectory(
@@ -81,7 +99,8 @@ object LocalStorageService {
             }
 
             // Buscar también archivos sueltos en la carpeta raíz Music/ (ej. modo "Sin carpetas")
-            musicDir.listFiles()?.forEach { entry ->
+            val rootEntries = getMusicRootEntries(musicDir)
+            rootEntries.forEach { entry ->
                 if (entry.isFile && entry.length() > 0 &&
                     com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesFilenameMatchTitle(entry.name, trackTitle) &&
                     com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesArtistFolderMatch(entry.name, artistName)
@@ -91,7 +110,7 @@ object LocalStorageService {
             }
 
             // Buscar también carpetas de artista en Music con coincidencia flexible (ej. "fun ft. Janelle Monáe")
-            musicDir.listFiles()?.forEach { dir ->
+            rootEntries.forEach { dir ->
                 if (dir.isDirectory && com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesArtistFolderMatch(dir.name, artistName)) {
                     candidateArtistDirs.add(dir)
                 }
@@ -283,6 +302,7 @@ object LocalStorageService {
                 )
             }
 
+            cachedMusicRootEntries = null
             onProgress(100, com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.local_saved_ok, displayPath))
             return@withContext LocalSaveResult(
                 success = true,

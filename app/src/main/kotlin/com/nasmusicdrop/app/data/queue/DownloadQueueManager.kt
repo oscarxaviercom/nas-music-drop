@@ -170,7 +170,12 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                 }
                 arr.put(obj)
             }
-            queueFile.writeText(arr.toString())
+            val tmpFile = File(queueFile.parentFile, "${queueFile.name}.tmp")
+            tmpFile.writeText(arr.toString())
+            if (!tmpFile.renameTo(queueFile)) {
+                queueFile.writeText(arr.toString())
+                try { tmpFile.delete() } catch (_: Exception) {}
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error guardando cola en disco: ${e.message}")
         }
