@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="search_music"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_search"
+        android:shortcutShortLabel="@string/nav_search"
+        android:shortcutLongLabel="@string/nav_search">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="musicdrop://search"
+            android:targetPackage="com.nasmusicdrop.app"
+            android:targetClass="com.nasmusicdrop.app.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="paste_link"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_add"
+        android:shortcutShortLabel="@string/nav_download"
+        android:shortcutLongLabel="@string/nav_download">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="musicdrop://paste"
+            android:targetPackage="com.nasmusicdrop.app"
+            android:targetClass="com.nasmusicdrop.app.MainActivity" />
+    </shortcut>
+</shortcuts>

@@ -40,6 +40,8 @@ import com.nasmusicdrop.app.ui.theme.NASMusicDropTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val clipboardSuggestion = mutableStateOf<String?>(null)
+    private var lastOfferedClipboardUrl: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -104,6 +106,21 @@ class MainActivity : ComponentActivity() {
                         }
                         else -> {}
                     }
+                }
+
+                val pendingClipUrl by clipboardSuggestion
+                LaunchedEffect(pendingClipUrl) {
+                    val url = pendingClipUrl ?: return@LaunchedEffect
+                    val result = snackbarHostState.showSnackbar(
+                        message = "Enlace detectado en el portapapeles",
+                        actionLabel = "Descargar",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.selectTab(0)
+                        viewModel.handleInputUrl(url)
+                    }
+                    clipboardSuggestion.value = null
                 }
 
                 Scaffold(
@@ -239,6 +256,29 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {}
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+        val clipText = clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim() ?: return
+        if (clipText == lastOfferedClipboardUrl) return
+        val lower = clipText.lowercase()
+        val isSupportedMusicUrl = (lower.startsWith("http://") || lower.startsWith("https://")) && (
+            lower.contains("youtube.com/") ||
+            lower.contains("youtu.be/") ||
+            lower.contains("open.spotify.com/") ||
+            lower.contains("spotify.link/") ||
+            lower.contains("music.apple.com/") ||
+            lower.contains("deezer.com/") ||
+            lower.contains("deezer.page.link/") ||
+            lower.contains("music.amazon.")
+        )
+        if (isSupportedMusicUrl) {
+            lastOfferedClipboardUrl = clipText
+            clipboardSuggestion.value = clipText
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -253,6 +293,35 @@ class MainActivity : ComponentActivity() {
                 intent.action = null // Consumir el Intent para no duplicar en rotaciones
                 viewModel.selectTab(0)
                 viewModel.handleInputUrl(sharedText)
+            }
+        } else if (Intent.ACTION_VIEW == intent.action) {
+            val data = intent.data ?: return
+            if (data.scheme == "musicdrop") {
+                intent.action = null
+                when (data.host) {
+                    "search" -> {
+                        val query = data.getQueryParameter("q")
+                        viewModel.selectTab(1)
+                        if (!query.isNullOrBlank()) {
+                            viewModel.searchYouTube(query)
+                        }
+                    }
+                    "download" -> {
+                        val query = data.getQueryParameter("q")
+                        viewModel.selectTab(0)
+                        if (!query.isNullOrBlank()) {
+                            viewModel.handleInputUrl(query)
+                        }
+                    }
+                    "paste" -> {
+                        viewModel.selectTab(0)
+                        val clipboard = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                        val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+                        if (!clipText.isNullOrBlank()) {
+                            viewModel.handleInputUrl(clipText)
+                        }
+                    }
+                }
             }
         }
     }

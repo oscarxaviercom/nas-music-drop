@@ -112,6 +112,14 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                                     progressPercent = 0,
                                     progressStatusText = "Wi‑Fi conectado · En cola..."
                                 )
+                            } else if (item.status == QueueStatus.FAILED && !item.videoId.startsWith("unresolved_")) {
+                                resumed = true
+                                item.copy(
+                                    status = QueueStatus.QUEUED,
+                                    progressPercent = 0,
+                                    errorMessage = null,
+                                    progressStatusText = "Red recuperada · Reintentando..."
+                                )
                             } else item
                         }
                     }
