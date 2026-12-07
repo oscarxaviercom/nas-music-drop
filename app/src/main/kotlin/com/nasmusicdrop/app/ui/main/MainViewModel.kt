@@ -572,6 +572,167 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return com.nasmusicdrop.app.data.metadata.LrclibService.searchLyricsCandidates(query)
     }
 
+    suspend fun searchMetadataCandidates(query: String): List<com.nasmusicdrop.app.data.model.SongCandidate> {
+        return com.nasmusicdrop.app.data.metadata.ItunesService.directSearch(query)
+    }
+
+    fun editHistoryItem(
+        item: UploadHistoryItem,
+        newTitle: String,
+        newArtist: String,
+        newAlbum: String,
+        newYear: String,
+        newGenre: String,
+        newTrackNumber: Int,
+        newArtworkUrl: String,
+        newLyrics: String?,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val app = getApplication<android.app.Application>()
+            val config = repository.getConfig()
+            val cleanTitle = newTitle.trim().ifBlank { item.title }
+            val cleanArtist = newArtist.trim().ifBlank { item.artist }
+            val cleanAlbum = newAlbum.trim().ifBlank { cleanTitle }
+            val cleanYear = newYear.trim()
+            val cleanGenre = newGenre.trim()
+            val cleanArtUrl = newArtworkUrl.trim().ifBlank { item.artworkUrl }
+            val cleanLyrics = newLyrics?.trim()?.ifBlank { null }
+
+            try {
+                if (previewPlayer.currentTrackId.value == item.id) {
+                    previewPlayer.stopPreview()
+                }
+
+                val isLocal = item.remotePath.startsWith("Music/")
+                val sourceFile: java.io.File? = if (isLocal) {
+                    val musicDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC)
+                    val rel = item.remotePath.removePrefix("Music/")
+                    val localFile = java.io.File(musicDir, rel)
+                    if (localFile.exists() && localFile.length() > 0) {
+                        val tempCopy = java.io.File(app.cacheDir, "edit_src_${System.currentTimeMillis()}.mp3")
+                        localFile.copyTo(tempCopy, overwrite = true)
+                        tempCopy
+                    } else null
+                } else {
+                    SmbNasService.clearCachedTrack(config, item.remotePath, app.cacheDir)
+                    SmbNasService.downloadTrackToCache(config, item.remotePath, app.cacheDir)
+                }
+
+                if (sourceFile == null || !sourceFile.exists()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onResult(false, "No se encontró el archivo original (${item.remotePath})")
+                    }
+                    return@launch
+                }
+
+                val coverBytes = if (cleanArtUrl.isNotBlank()) {
+                    com.nasmusicdrop.app.data.audio.Id3TagWriter.downloadAndResizeArtwork(cleanArtUrl, 600)
+                } else null
+
+                val taggedFile = com.nasmusicdrop.app.data.audio.Id3TagWriter.applyId3v23Tags(
+                    mp3File = sourceFile,
+                    tagData = com.nasmusicdrop.app.data.audio.Id3TagWriter.TagData(
+                        title = cleanTitle,
+                        artist = cleanArtist,
+                        album = cleanAlbum,
+                        year = cleanYear,
+                        genre = cleanGenre,
+                        trackNumber = newTrackNumber.coerceAtLeast(1),
+                        artworkUrl = cleanArtUrl,
+                        artworkBytes = coverBytes,
+                        lyrics = cleanLyrics
+                    )
+                )
+
+                var saveSuccess = false
+                var newRemotePath = item.remotePath
+                var newFileSize = taggedFile.length()
+                var errorMsg = ""
+
+                if (isLocal) {
+                    val res = com.nasmusicdrop.app.data.local.LocalStorageService.saveTrackToDevice(
+                        context = app,
+                        localFile = taggedFile,
+                        artistName = cleanArtist,
+                        trackTitle = cleanTitle,
+                        albumName = cleanAlbum,
+                        organizeByAlbum = config.organizeByAlbum,
+                        coverBytes = coverBytes,
+                        saveFolderCoverJpg = config.saveFolderCoverJpg,
+                        fileNameFormat = config.fileNameFormat,
+                        folderStructure = config.folderStructure
+                    )
+                    saveSuccess = res.success
+                    newRemotePath = res.localDisplayPath
+                    newFileSize = res.fileSizeBytes
+                    errorMsg = res.errorMessage ?: ""
+                    if (saveSuccess && newRemotePath != item.remotePath) {
+                        com.nasmusicdrop.app.data.local.LocalStorageService.deleteTrackByRemotePath(app, item.remotePath)
+                    }
+                } else {
+                    val res = SmbNasService.uploadTrack(
+                        config = config,
+                        localFile = taggedFile,
+                        artistName = cleanArtist,
+                        songTitle = cleanTitle,
+                        albumName = cleanAlbum,
+                        artworkBytes = coverBytes,
+                        onProgress = { _, _ -> }
+                    )
+                    saveSuccess = res.success
+                    newRemotePath = res.remotePath
+                    newFileSize = res.fileSizeBytes
+                    errorMsg = res.error ?: ""
+                    if (saveSuccess && newRemotePath != item.remotePath) {
+                        SmbNasService.deleteTrack(config, item.remotePath)
+                    }
+                    SmbNasService.clearCachedTrack(config, item.remotePath, app.cacheDir)
+                }
+
+                try { sourceFile.delete() } catch (_: Exception) {}
+                try { taggedFile.delete() } catch (_: Exception) {}
+
+                if (saveSuccess) {
+                    val updatedItem = item.copy(
+                        title = cleanTitle,
+                        artist = cleanArtist,
+                        album = cleanAlbum,
+                        year = cleanYear,
+                        genre = cleanGenre,
+                        trackNumber = newTrackNumber.coerceAtLeast(1),
+                        artworkUrl = cleanArtUrl,
+                        remotePath = newRemotePath,
+                        fileSizeBytes = newFileSize,
+                        hasLyrics = !cleanLyrics.isNullOrBlank(),
+                        coverResolution = if (coverBytes != null) "600x600 px (JPEG)" else item.coverResolution,
+                        lyrics = cleanLyrics
+                    )
+                    repository.updateHistoryItem(updatedItem)
+                    queueManager.updateCompletedItemByRemotePath(
+                        oldRemotePath = item.remotePath,
+                        newTitle = cleanTitle,
+                        newArtist = cleanArtist,
+                        newAlbum = cleanAlbum,
+                        newThumbnailUrl = cleanArtUrl,
+                        newRemotePath = newRemotePath
+                    )
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onResult(true, "Canción actualizada y movida a: $newRemotePath")
+                    }
+                } else {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onResult(false, errorMsg.ifBlank { "Error al guardar los cambios" })
+                    }
+                }
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onResult(false, e.localizedMessage ?: "Error al actualizar la canción")
+                }
+            }
+        }
+    }
+
     fun clearCompleted() {
         queueManager.clearCompleted()
     }

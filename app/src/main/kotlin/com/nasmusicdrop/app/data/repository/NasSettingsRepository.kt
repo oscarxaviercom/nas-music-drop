@@ -205,6 +205,16 @@ class NasSettingsRepository private constructor(context: Context) {
         _historyFlow.value = updated
     }
 
+    fun updateHistoryItem(item: UploadHistoryItem) {
+        val updated = mutableListOf<UploadHistoryItem>()
+        synchronized(this) {
+            val current = _historyFlow.value.map { if (it.id == item.id) item else it }
+            saveHistory(current)
+            updated.addAll(current)
+        }
+        _historyFlow.value = updated
+    }
+
     private fun saveHistory(list: List<UploadHistoryItem>) {
         val arr = JSONArray()
         for (item in list) {

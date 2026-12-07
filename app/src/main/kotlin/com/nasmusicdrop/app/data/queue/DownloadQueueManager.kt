@@ -1061,6 +1061,30 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
         }
     }
 
+    fun updateCompletedItemByRemotePath(
+        oldRemotePath: String,
+        newTitle: String,
+        newArtist: String,
+        newAlbum: String,
+        newThumbnailUrl: String,
+        newRemotePath: String
+    ) {
+        _queueList.update { list ->
+            list.map {
+                if (it.status == QueueStatus.COMPLETED && it.remotePath == oldRemotePath) {
+                    it.copy(
+                        title = newTitle,
+                        artist = newArtist,
+                        album = newAlbum,
+                        thumbnailUrl = newThumbnailUrl,
+                        remotePath = newRemotePath,
+                        progressStatusText = "✓ Guardado en: $newRemotePath"
+                    )
+                } else it
+            }
+        }
+    }
+
     fun resolveWithYouTubeVideo(itemId: String, newVideoId: String) {
         _queueList.update { list ->
             list.map {

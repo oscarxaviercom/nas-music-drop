@@ -345,6 +345,45 @@ object LocalStorageService {
         } catch (_: Exception) {}
     }
 
+    fun deleteTrackByRemotePath(context: Context, remotePath: String) {
+        if (!remotePath.startsWith("Music/")) return
+        val rel = remotePath.removePrefix("Music/").trimStart('/')
+        if (rel.isBlank() || rel.contains("..")) return
+        try {
+            val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
+            val file = File(musicDir, rel)
+            if (file.exists()) {
+                file.delete()
+                cleanupEmptyParentDirs(file.parentFile, musicDir)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val lastSlash = rel.lastIndexOf('/')
+                val displayName = if (lastSlash >= 0) rel.substring(lastSlash + 1) else rel
+                val dirPart = if (lastSlash >= 0) "Music/${rel.substring(0, lastSlash)}/" else "Music/"
+                deleteExistingMediaStoreEntry(
+                    context = context,
+                    collectionUri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                    displayName = displayName,
+                    relativePath = dirPart
+                )
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun cleanupEmptyParentDirs(dir: File?, stopAt: File) {
+        var current = dir
+        while (current != null && current != stopAt && current.isDirectory) {
+            val children = current.listFiles()
+            if (children != null && children.isEmpty()) {
+                val parent = current.parentFile
+                current.delete()
+                current = parent
+            } else {
+                break
+            }
+        }
+    }
+
     private fun mediaStoreEntryExists(
         context: Context,
         collectionUri: Uri,

@@ -756,6 +756,39 @@ object SmbNasService {
         return@withContext null
     }
 
+    fun clearCachedTrack(config: NasConfig, remotePath: String, cacheDir: File) {
+        val sharePrefix = "${config.shareName}/"
+        val smbRelativePath = remotePath.removePrefix(sharePrefix).replace("/", "\\").trimStart('\\')
+        val outFile = File(cacheDir, "history_play_${smbRelativePath.hashCode()}.mp3")
+        if (outFile.exists()) outFile.delete()
+    }
+
+    suspend fun deleteTrack(config: NasConfig, remotePath: String): Boolean = withContext(Dispatchers.IO) {
+        val sharePrefix = "${config.shareName}/"
+        val smbRelativePath = remotePath.removePrefix(sharePrefix).replace("/", "\\").trimStart('\\')
+        if (smbRelativePath.isBlank() || smbRelativePath.contains("..")) return@withContext false
+
+        val ipsToTry = getIpsToTry(config)
+        for (ip in ipsToTry) {
+            val (host, port) = resolveHostAndPort(ip, config)
+            val client = SMBClient()
+            try {
+                val connection = client.connect(host, port)
+                val auth = AuthenticationContext(config.username, config.password.toCharArray(), null)
+                val session = connection.authenticate(auth)
+                val share = session.connectShare(config.shareName) as DiskShare
+                if (share.fileExists(smbRelativePath)) {
+                    share.rm(smbRelativePath)
+                }
+                client.close()
+                return@withContext true
+            } catch (_: Exception) {
+                try { client.close() } catch (_: Exception) {}
+            }
+        }
+        false
+    }
+
     fun sanitizeSubPath(rawPath: String): String {
         return rawPath.replace('/', '\\')
             .split('\\')
