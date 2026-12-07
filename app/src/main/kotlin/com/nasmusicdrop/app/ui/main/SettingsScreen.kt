@@ -980,6 +980,10 @@ private fun UserGuideDialog(onDismiss: () -> Unit) {
                     title = stringResource(R.string.guide_s5_title),
                     body = stringResource(R.string.guide_s5_body)
                 )
+                GuideSection(
+                    title = stringResource(R.string.guide_s6_title),
+                    body = stringResource(R.string.guide_s6_body)
+                )
             }
         },
         confirmButton = {
