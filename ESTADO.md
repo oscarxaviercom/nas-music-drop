@@ -4,7 +4,7 @@
 - **Lenguaje y UI**: Kotlin (JVM 17), Jetpack Compose + Material 3, targetSdk 35.
 - **Librerías clave**: `NewPipeExtractor v0.27.1`, `lame 1.0.1032` (MP3), `smbj 0.13.0` (SMB/NAS), `coil-compose 2.6.0`, `junit 4.13.2`.
 - **Reglas fijas**: `usesCleartextTraffic=false`, `allowBackup=false`, sanitización `..` en rutas locales/SMB, `MusicDrop.apk` en la raíz NO se sube a Git (solo Releases).
-- **GitHub y Releases**: no subir `.agent/rules/` (ignorado en `.gitignore`), incrementar `versionCode`/`versionName` en `app/build.gradle.kts`, verificar `gradlew.bat testDebugUnitTest assembleDebug`, hacer commit/push a `main` y entregar el *What's New* combinado (EN + ES en un único bloque) para la Release.
+- **GitHub y Releases**: no subir `.agent/rules/` (ignorado en `.gitignore`), incrementar `versionCode`/`versionName` en `app/build.gradle.kts`, verificar `gradlew.bat testDebugUnitTest assembleDebug`, compilar `gradlew.bat assembleRelease` y copiar el APK resultante como `MusicDrop.apk` en la raíz del proyecto, hacer commit/push a `main` y entregar el *What's New* combinado (EN + ES en un único bloque) para la Release.
 
 ## 2. Qué funciona ya
 - **Descarga y cola**: extracción YouTube, conversión/normalización LUFS, ID3v2.3 + carátula + letra, escritura atómica de cola y reintento automático al recuperar Wi-Fi/Ethernet.
