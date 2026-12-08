@@ -26,5 +26,6 @@ local.properties
 .DS_Store
 Thumbs.db
 
-# Local agent rules
+# Local agent rules & state
 .agent/rules/
+ESTADO.md
