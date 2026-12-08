@@ -127,6 +127,8 @@
     <string name="guide_s4_body">• Tudo é normalizado sem distorção (limitador true-peak) para o nível LUFS escolhido:\n  - -16 (Suave): maior dinâmica natural (clássica, acústica, Hi‑Fi).\n  - -14 (Padrão): padrão do Spotify/YouTube; equilíbrio ideal.\n  - -11 (Potente): mais volume e impacto (carro ou colunas Bluetooth).\n• Codificação MP3 192k ou 320k com etiquetas ID3v2.3, capa 600×600 e letra incorporada.\n• Ao cortar o fim de uma música, aplica-se automaticamente um fade-out suave de 250 ms.\n• Em «Definições» pode escolher o seu NAS (mudança auto Local/Remoto) ou a pasta Music/ do telemóvel.</string>
     <string name="guide_s5_title">5. Ligação ao NAS (Local, VPN ou porta SMB)</string>
     <string name="guide_s5_body">• IP Local (porta 445): use para envios rápidos no Wi‑Fi de casa.\n• IP Remoto / Tailscale + Porta (445 por defeito): funciona com Tailscale, outra VPN (WireGuard/ZeroTier) ou IP/domínio DDNS externo com reencaminhamento de porta no router (suporta formato host:porta).\n• Por segurança, fora de casa recomenda-se usar VPN (Tailscale/WireGuard) em vez de expor SMB diretamente na internet.</string>
+    <string name="guide_s6_title">6. Atalhos, Área de transferência e Edição</string>
+    <string name="guide_s6_body">• Atalhos e Deep Links: mantenha premido o ícone da app para ir para Pesquisar ou Colar e transferir, ou automatize com musicdrop://search?q=..., musicdrop://download?q=... e musicdrop://paste.\n• Área de transferência inteligente: ao voltar à app com um link musical copiado, oferece a transferência com um toque.\n• Repetição automática: as transferências falhadas são retomadas automaticamente quando o Wi‑Fi ou Ethernet regressa.\n• Editar no Histórico: use os chips de cada cartão no Histórico para editar letra, metadados, capa e pasta.</string>
 
     <!-- Search Screen -->
     <string name="search_mic_perm_required">É necessária permissão de microfone para identificar músicas.</string>
@@ -307,6 +309,9 @@
     <string name="metadata_start_label">Início (MM:SS)</string>
     <string name="metadata_end_label">Fim (opcional)</string>
     <string name="metadata_apply_btn">Aplicar e Pesquisar</string>
+    <string name="metadata_year_label">Ano</string>
+    <string name="metadata_genre_label">Género</string>
+    <string name="metadata_artwork_label">URL da capa</string>
 
     <string name="picker_dialog_title">Escolher vídeo de áudio</string>
     <string name="picker_query_placeholder">Artista e música…</string>

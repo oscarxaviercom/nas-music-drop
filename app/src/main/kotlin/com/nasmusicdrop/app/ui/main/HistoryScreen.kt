@@ -43,8 +43,39 @@ fun HistoryScreen(
     val context = LocalContext.current
     val history by viewModel.uploadHistory.collectAsState()
     var selectedItemForDetails by remember { mutableStateOf<UploadHistoryItem?>(null) }
+    var selectedItemForLyrics by remember { mutableStateOf<UploadHistoryItem?>(null) }
     var selectedItemForEdit by remember { mutableStateOf<UploadHistoryItem?>(null) }
+    var selectedItemForVersions by remember { mutableStateOf<UploadHistoryItem?>(null) }
+    var updatingItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+
+    fun applyHistoryEdit(
+        item: UploadHistoryItem,
+        newTitle: String = item.title,
+        newArtist: String = item.artist,
+        newAlbum: String = item.album,
+        newYear: String = item.year,
+        newGenre: String = item.genre,
+        newTrackNumber: Int = item.trackNumber,
+        newArtworkUrl: String = item.artworkUrl,
+        newLyrics: String? = item.lyrics
+    ) {
+        updatingItemIds = updatingItemIds + item.id
+        viewModel.editHistoryItem(
+            item = item,
+            newTitle = newTitle,
+            newArtist = newArtist,
+            newAlbum = newAlbum,
+            newYear = newYear,
+            newGenre = newGenre,
+            newTrackNumber = newTrackNumber,
+            newArtworkUrl = newArtworkUrl,
+            newLyrics = newLyrics
+        ) { _, msg ->
+            updatingItemIds = updatingItemIds - item.id
+            onShowMessage(msg)
+        }
+    }
     var historySearchQuery by remember { mutableStateOf("") }
     var debouncedQuery by remember { mutableStateOf("") }
 
@@ -181,6 +212,7 @@ fun HistoryScreen(
                     item = item,
                     isThisPlaying = isCurrent && isPlaying,
                     isThisLoading = isCurrent && isLoadingAudio,
+                    isUpdating = item.id in updatingItemIds,
                     playbackProgress = progress,
                     durationMs = if (isCurrent) durationMs else 0L,
                     isThisActive = isCurrent,
@@ -189,7 +221,10 @@ fun HistoryScreen(
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         viewModel.previewPlayer.seekTo(targetMs)
                     },
-                    onClick = { selectedItemForDetails = item }
+                    onClick = { selectedItemForDetails = item },
+                    onLyricsClick = { selectedItemForLyrics = item },
+                    onEditClick = { selectedItemForEdit = item },
+                    onVersionsClick = { selectedItemForVersions = item }
                 )
             }
         }
@@ -259,14 +294,64 @@ fun HistoryScreen(
         )
     }
 
+    selectedItemForLyrics?.let { item ->
+        LyricsEditorDialog(
+            initialQuery = "${item.artist} ${item.title}".trim(),
+            initialLyrics = item.lyrics,
+            onSearchLyrics = { q -> viewModel.searchAlternativeLyrics(q) },
+            onDismiss = { selectedItemForLyrics = null },
+            onUpdateLyrics = { newLyrics, _ ->
+                selectedItemForLyrics = null
+                applyHistoryEdit(item = item, newLyrics = newLyrics)
+            }
+        )
+    }
+
     selectedItemForEdit?.let { item ->
-        EditHistorySongDialog(
-            item = item,
-            viewModel = viewModel,
+        EditMetadataDialog(
+            initialTitle = item.title,
+            initialArtist = item.artist,
+            initialAlbum = item.album,
+            showTimestamps = false,
+            showExtraTagFields = true,
+            initialYear = item.year,
+            initialGenre = item.genre,
+            initialArtworkUrl = item.artworkUrl,
+            confirmButtonText = stringResource(R.string.common_save),
             onDismiss = { selectedItemForEdit = null },
-            onSaved = { msg ->
+            onConfirmHistory = { newTitle, newArtist, newAlbum, newYear, newGenre, newArtworkUrl ->
                 selectedItemForEdit = null
-                onShowMessage(msg)
+                applyHistoryEdit(
+                    item = item,
+                    newTitle = newTitle,
+                    newArtist = newArtist,
+                    newAlbum = newAlbum,
+                    newYear = newYear,
+                    newGenre = newGenre,
+                    newArtworkUrl = newArtworkUrl
+                )
+            }
+        )
+    }
+
+    selectedItemForVersions?.let { item ->
+        CandidateSelectorDialog(
+            initialQuery = "${item.artist} ${item.title}".trim(),
+            initialCandidates = emptyList(),
+            currentCandidate = null,
+            onDismiss = { selectedItemForVersions = null },
+            onSelect = { candidate ->
+                selectedItemForVersions = null
+                applyHistoryEdit(
+                    item = item,
+                    newTitle = candidate.title,
+                    newArtist = candidate.artist,
+                    newAlbum = candidate.album,
+                    newYear = candidate.year,
+                    newGenre = candidate.genre,
+                    newTrackNumber = candidate.trackNumber.coerceAtLeast(1),
+                    newArtworkUrl = candidate.artworkUrl600
+                )
             }
         )
     }
@@ -277,12 +362,16 @@ fun HistoryItemCard(
     item: UploadHistoryItem,
     isThisPlaying: Boolean,
     isThisLoading: Boolean,
+    isUpdating: Boolean = false,
     playbackProgress: Float,
     durationMs: Long,
     isThisActive: Boolean,
     onPlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLyricsClick: () -> Unit = {},
+    onEditClick: () -> Unit = {},
+    onVersionsClick: () -> Unit = {}
 ) {
     val dateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
     val dateString = dateFormat.format(Date(item.timestamp))
@@ -296,72 +385,91 @@ fun HistoryItemCard(
             .clip(RoundedCornerShape(16.dp))
             .clickable { onClick() }
     ) {
-        Row(
-            modifier = Modifier
-                .padding(12.dp)
-                .fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            AsyncImage(
-                model = item.artworkUrl,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = item.artist,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$dateString · $sizeMb · ${item.bitrateKbps}k",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            IconButton(
-                onClick = onPlayPause,
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (isThisActive) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
+        Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isThisLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
+                AsyncImage(
+                    model = item.artworkUrl,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentScale = ContentScale.Crop
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                } else {
-                    Icon(
-                        imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isThisPlaying) stringResource(R.string.common_pause) else stringResource(R.string.common_play),
-                        tint = if (isThisActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                    Text(
+                        text = item.artist,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$dateString · $sizeMb · ${item.bitrateKbps}k",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                IconButton(
+                    onClick = onPlayPause,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isThisActive) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                ) {
+                    if (isThisLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isThisPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isThisPlaying) stringResource(R.string.common_pause) else stringResource(R.string.common_play),
+                            tint = if (isThisActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            MetadataActionChips(
+                hasLyrics = !item.lyrics.isNullOrBlank(),
+                enabled = !isUpdating,
+                onLyricsClick = onLyricsClick,
+                onEditClick = onEditClick,
+                onVersionsClick = onVersionsClick
+            )
+
+            if (isUpdating) {
+                Spacer(modifier = Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
             }
         }
     }
@@ -522,7 +630,7 @@ fun SongDetailsDialog(
                 ) {
                     Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Editar metadatos, carátula, letra y carpeta")
+                    Text(stringResource(R.string.metadata_dialog_title))
                 }
 
                 // Botón para ver la letra si está disponible
@@ -727,281 +835,4 @@ private fun DetailRow(label: String, value: String) {
             modifier = Modifier.widthIn(max = 175.dp)
         )
     }
-}
-
-@Composable
-private fun EditHistorySongDialog(
-    item: UploadHistoryItem,
-    viewModel: MainViewModel,
-    onDismiss: () -> Unit,
-    onSaved: (String) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    var title by remember { mutableStateOf(item.title) }
-    var artist by remember { mutableStateOf(item.artist) }
-    var album by remember { mutableStateOf(item.album) }
-    var year by remember { mutableStateOf(item.year) }
-    var genre by remember { mutableStateOf(item.genre) }
-    var trackNumber by remember { mutableStateOf(item.trackNumber.coerceAtLeast(1)) }
-    var artworkUrl by remember { mutableStateOf(item.artworkUrl) }
-    var lyrics by remember { mutableStateOf(item.lyrics ?: "") }
-
-    var searchQuery by remember { mutableStateOf("${item.artist} ${item.title}".trim()) }
-    var isSearchingMeta by remember { mutableStateOf(false) }
-    var candidates by remember { mutableStateOf<List<com.nasmusicdrop.app.data.model.SongCandidate>>(emptyList()) }
-    var isSearchingLyrics by remember { mutableStateOf(false) }
-    var isSaving by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = { if (!isSaving) onDismiss() },
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Edit, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Editar canción", fontWeight = FontWeight.Bold)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 480.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Busca en iTunes para rellenar datos, carátula y carpeta automáticamente, o edítalos a mano:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        label = { Text("Buscar canción / artista") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        enabled = !isSaving
-                    )
-                    FilledTonalIconButton(
-                        onClick = {
-                            if (searchQuery.isBlank() || isSearchingMeta) return@FilledTonalIconButton
-                            isSearchingMeta = true
-                            errorText = null
-                            scope.launch {
-                                candidates = viewModel.searchMetadataCandidates(searchQuery)
-                                isSearchingMeta = false
-                            }
-                        },
-                        enabled = !isSaving && !isSearchingMeta
-                    ) {
-                        if (isSearchingMeta) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.Search, contentDescription = "Buscar en iTunes")
-                        }
-                    }
-                }
-
-                if (candidates.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        candidates.take(4).forEach { cand ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(enabled = !isSaving) {
-                                        title = cand.title
-                                        artist = cand.artist
-                                        album = cand.album
-                                        year = cand.year
-                                        genre = cand.genre
-                                        trackNumber = cand.trackNumber.coerceAtLeast(1)
-                                        artworkUrl = cand.artworkUrl600
-                                        candidates = emptyList()
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    AsyncImage(
-                                        model = cand.artworkUrl600,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(cand.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                        Text("${cand.artist} · ${cand.album}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider()
-
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AsyncImage(
-                        model = artworkUrl,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentScale = ContentScale.Crop
-                    )
-                    OutlinedTextField(
-                        value = artworkUrl,
-                        onValueChange = { artworkUrl = it },
-                        label = { Text("URL de carátula") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        enabled = !isSaving
-                    )
-                }
-
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    label = { Text("Título") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isSaving
-                )
-                OutlinedTextField(
-                    value = artist,
-                    onValueChange = { artist = it },
-                    label = { Text("Artista (define la carpeta)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isSaving
-                )
-                OutlinedTextField(
-                    value = album,
-                    onValueChange = { album = it },
-                    label = { Text("Álbum") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isSaving
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = year,
-                        onValueChange = { year = it },
-                        label = { Text("Año") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        enabled = !isSaving
-                    )
-                    OutlinedTextField(
-                        value = genre,
-                        onValueChange = { genre = it },
-                        label = { Text("Género") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        enabled = !isSaving
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Letra", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    TextButton(
-                        onClick = {
-                            if (isSearchingLyrics) return@TextButton
-                            isSearchingLyrics = true
-                            scope.launch {
-                                val results = viewModel.searchAlternativeLyrics("${artist.trim()} ${title.trim()}".trim())
-                                val best = results.firstOrNull()
-                                if (best != null) {
-                                    lyrics = best.syncedLyrics ?: best.lyrics
-                                }
-                                isSearchingLyrics = false
-                            }
-                        },
-                        enabled = !isSaving && !isSearchingLyrics
-                    ) {
-                        if (isSearchingLyrics) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-                        Text("Buscar letra")
-                    }
-                }
-
-                OutlinedTextField(
-                    value = lyrics,
-                    onValueChange = { lyrics = it },
-                    placeholder = { Text("Sin letra") },
-                    minLines = 3,
-                    maxLines = 6,
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isSaving
-                )
-
-                if (!errorText.isNullOrBlank()) {
-                    Text(
-                        text = errorText!!,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (isSaving) return@Button
-                    isSaving = true
-                    errorText = null
-                    viewModel.editHistoryItem(
-                        item = item,
-                        newTitle = title,
-                        newArtist = artist,
-                        newAlbum = album,
-                        newYear = year,
-                        newGenre = genre,
-                        newTrackNumber = trackNumber,
-                        newArtworkUrl = artworkUrl,
-                        newLyrics = lyrics
-                    ) { ok, msg ->
-                        isSaving = false
-                        if (ok) onSaved(msg) else errorText = msg
-                    }
-                },
-                enabled = !isSaving
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Guardando...")
-                } else {
-                    Text("Guardar cambios")
-                }
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, enabled = !isSaving) {
-                Text(stringResource(R.string.common_cancel))
-            }
-        }
-    )
 }

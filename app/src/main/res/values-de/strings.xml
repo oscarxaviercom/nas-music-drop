@@ -127,6 +127,8 @@
     <string name="guide_s4_body">• Alles wird ohne Übersteuerung (True-Peak-Limiter) auf den gewählten LUFS-Wert normalisiert:\n  - -16 (Sanft): natürlichere Dynamik (Klassik, Akustik, Hi‑Fi).\n  - -14 (Standard): Spotify/YouTube-Standard; ideale Balance.\n  - -11 (Kräftig): mehr Lautstärke und Druck (Auto oder Bluetooth-Lautsprecher).\n• MP3-Codierung mit 192k oder 320k, ID3v2.3-Tags, 600×600 Cover und eingebetteten Songtexten.\n• Beim Zuschneiden des Songendes wird automatisch ein weiches 250 ms Fade-out angewendet.\n• Unter «Einstellungen» kannst du dein NAS (automatischer Lokal/Remote-Wechsel) oder den Music/-Ordner des Handys wählen.</string>
     <string name="guide_s5_title">5. NAS-Verbindung (Lokal, VPN oder SMB-Port)</string>
     <string name="guide_s5_body">• Lokale IP (Port 445): für schnelle Uploads im Heim-WLAN.\n• Remote-IP / Tailscale + Port (Standard 445): funktioniert mit Tailscale, anderen VPNs (WireGuard/ZeroTier) oder einer externen IP/DDNS-Domain mit Portweiterleitung (auch Format host:port).\n• Aus Sicherheitsgründen wird außerhalb des Heimnetzwerks ein VPN (Tailscale/WireGuard) statt direkter SMB-Freigabe ins Internet empfohlen.</string>
+    <string name="guide_s6_title">6. Kurzbefehle, Zwischenablage &amp; Verlauf bearbeiten</string>
+    <string name="guide_s6_body">• App-Kurzbefehle &amp; Deep Links: Halte das App-Symbol gedrückt, um direkt zur Suche oder zu Einfügen &amp; Laden zu springen, oder automatisiere mit musicdrop://search?q=..., musicdrop://download?q=... und musicdrop://paste.\n• Intelligente Zwischenablage: Wenn du mit einem kopierten Musiklink zur App zurückkehrst, wird dir ein Download mit einem Tipp angeboten.\n• Automatischer Wiederholungsversuch: Fehlgeschlagene Downloads werden fortgesetzt, sobald WLAN oder Ethernet wieder verfügbar ist.\n• Aus dem Verlauf bearbeiten: Nutze die Chips auf jeder Karte im Verlauf, um Liedtext, Metadaten, Cover und Zielordner direkt anzupassen.</string>
 
     <!-- Search Screen -->
     <string name="search_mic_perm_required">Für die Musikerkennung ist die Mikrofon-Berechtigung erforderlich.</string>
@@ -307,6 +309,9 @@
     <string name="metadata_start_label">Start (MM:SS)</string>
     <string name="metadata_end_label">Ende (optional)</string>
     <string name="metadata_apply_btn">Anwenden &amp; neu suchen</string>
+    <string name="metadata_year_label">Jahr</string>
+    <string name="metadata_genre_label">Genre</string>
+    <string name="metadata_artwork_label">Cover-URL</string>
 
     <string name="picker_dialog_title">Audio-Video wählen</string>
     <string name="picker_query_placeholder">Künstler &amp; Song…</string>

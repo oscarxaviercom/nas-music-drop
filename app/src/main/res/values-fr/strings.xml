@@ -127,6 +127,8 @@
     <string name="guide_s4_body">• Tout est normalisé sans écrêtage (limiteur true-peak) au niveau LUFS choisi :\n  - -16 (Doux) : dynamique plus naturelle (classique, acoustique, Hi‑Fi).\n  - -14 (Standard) : standard Spotify/YouTube ; équilibre idéal.\n  - -11 (Puissant) : plus de volume et d\'impact (voiture ou enceintes Bluetooth).\n• Encodage MP3 192k ou 320k avec tags ID3v2.3, pochette 600×600 et paroles intégrées.\n• Si vous coupez la fin d\'un morceau, un fondu sortant doux de 250 ms est appliqué automatiquement.\n• Dans « Paramètres », choisissez votre NAS (bascule auto Local/Distant) ou le dossier Music/ du téléphone, sans dossiers, par Artiste ou Artiste/Album.</string>
     <string name="guide_s5_title">5. Connexion au NAS (Local, VPN ou port SMB)</string>
     <string name="guide_s5_body">• IP locale (port 445) : pour des envois rapides sur votre Wi‑Fi domestique.\n• IP distante / Tailscale + Port (445 par défaut) : compatible Tailscale, autre VPN (WireGuard/ZeroTier) ou IP/domaine DDNS externe avec redirection de port sur votre routeur (format host:port accepté).\n• Par sécurité, hors de chez vous, utilisez de préférence un VPN (Tailscale/WireGuard) plutôt que d\'exposer SMB directement sur internet.</string>
+    <string name="guide_s6_title">6. Raccourcis, Presse-papiers et Édition</string>
+    <string name="guide_s6_body">• Raccourcis et Deep Links : maintenez l\'icône de l\'app pour accéder à Rechercher ou Coller et télécharger, ou automatisez avec musicdrop://search?q=..., musicdrop://download?q=... et musicdrop://paste.\n• Presse-papiers intelligent : en revenant dans l\'app avec un lien musical copié, le téléchargement est proposé en un toucher.\n• Reprise automatique : les téléchargements échoués reprennent dès que le Wi‑Fi ou l\'Ethernet revient.\n• Éditer depuis l\'Historique : utilisez les puces de chaque fiche dans l\'Historique pour modifier paroles, métadonnées, pochette et dossier.</string>
 
     <!-- Search Screen -->
     <string name="search_mic_perm_required">L\'autorisation du microphone est requise pour identifier les morceaux.</string>
@@ -307,6 +309,9 @@
     <string name="metadata_start_label">Début (MM:SS)</string>
     <string name="metadata_end_label">Fin (optionnel)</string>
     <string name="metadata_apply_btn">Appliquer et Rechercher</string>
+    <string name="metadata_year_label">Année</string>
+    <string name="metadata_genre_label">Genre</string>
+    <string name="metadata_artwork_label">URL de la pochette</string>
 
     <string name="picker_dialog_title">Choisir la vidéo audio</string>
     <string name="picker_query_placeholder">Artiste et morceau…</string>

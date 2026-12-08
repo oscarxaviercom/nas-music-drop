@@ -309,6 +309,9 @@
     <string name="metadata_start_label">Inicio (MM:SS)</string>
     <string name="metadata_end_label">Fin (opcional)</string>
     <string name="metadata_apply_btn">Aplicar y Rebuscar</string>
+    <string name="metadata_year_label">Año</string>
+    <string name="metadata_genre_label">Género</string>
+    <string name="metadata_artwork_label">URL de carátula</string>
 
     <string name="picker_dialog_title">Elegir vídeo de audio</string>
     <string name="picker_query_placeholder">Artista y canción...</string>

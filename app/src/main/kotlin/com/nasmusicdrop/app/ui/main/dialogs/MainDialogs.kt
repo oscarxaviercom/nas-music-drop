@@ -603,12 +603,22 @@ fun EditMetadataDialog(
     initialAlbum: String,
     initialStartTimeSeconds: Long = 0L,
     initialEndTimeSeconds: Long = 0L,
+    showTimestamps: Boolean = true,
+    showExtraTagFields: Boolean = false,
+    initialYear: String = "",
+    initialGenre: String = "",
+    initialArtworkUrl: String = "",
+    confirmButtonText: String? = null,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, artist: String, album: String, startTimeSec: Long, endTimeSec: Long) -> Unit
+    onConfirm: (title: String, artist: String, album: String, startTimeSec: Long, endTimeSec: Long) -> Unit = { _, _, _, _, _ -> },
+    onConfirmHistory: ((title: String, artist: String, album: String, year: String, genre: String, artworkUrl: String) -> Unit)? = null
 ) {
     var title by remember { mutableStateOf(initialTitle) }
     var artist by remember { mutableStateOf(initialArtist) }
     var album by remember { mutableStateOf(initialAlbum) }
+    var year by remember { mutableStateOf(initialYear) }
+    var genre by remember { mutableStateOf(initialGenre) }
+    var artworkUrl by remember { mutableStateOf(initialArtworkUrl) }
     var startTimeText by remember {
         mutableStateOf(if (initialStartTimeSeconds > 0) com.nasmusicdrop.app.data.audio.YouTubeExtractor.formatTimestamp(initialStartTimeSeconds) else "00:00")
     }
@@ -627,7 +637,9 @@ fun EditMetadataDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
@@ -635,6 +647,30 @@ fun EditMetadataDialog(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (showExtraTagFields) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AsyncImage(
+                            model = artworkUrl,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                            contentScale = ContentScale.Crop
+                        )
+                        OutlinedTextField(
+                            value = artworkUrl,
+                            onValueChange = { artworkUrl = it },
+                            label = { Text(stringResource(R.string.metadata_artwork_label)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
                 OutlinedTextField(
                     value = title,
@@ -660,26 +696,50 @@ fun EditMetadataDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = startTimeText,
-                        onValueChange = { startTimeText = it },
-                        label = { Text(stringResource(R.string.metadata_start_label)) },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                if (showExtraTagFields) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = year,
+                            onValueChange = { year = it },
+                            label = { Text(stringResource(R.string.metadata_year_label)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = genre,
+                            onValueChange = { genre = it },
+                            label = { Text(stringResource(R.string.metadata_genre_label)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
 
-                    OutlinedTextField(
-                        value = endTimeText,
-                        onValueChange = { endTimeText = it },
-                        label = { Text(stringResource(R.string.metadata_end_label)) },
-                        placeholder = { Text("MM:SS") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
+                if (showTimestamps) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = startTimeText,
+                            onValueChange = { startTimeText = it },
+                            label = { Text(stringResource(R.string.metadata_start_label)) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        OutlinedTextField(
+                            value = endTimeText,
+                            onValueChange = { endTimeText = it },
+                            label = { Text(stringResource(R.string.metadata_end_label)) },
+                            placeholder = { Text("MM:SS") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         },
@@ -687,14 +747,25 @@ fun EditMetadataDialog(
             Button(
                 onClick = {
                     if (title.isNotBlank() && artist.isNotBlank()) {
-                        val parsedStart = com.nasmusicdrop.app.data.audio.YouTubeExtractor.parseTimestampToSeconds(startTimeText)
-                        val parsedEnd = if (endTimeText.isNotBlank()) com.nasmusicdrop.app.data.audio.YouTubeExtractor.parseTimestampToSeconds(endTimeText) else 0L
-                        onConfirm(title.trim(), artist.trim(), album.trim(), parsedStart, parsedEnd)
+                        if (onConfirmHistory != null) {
+                            onConfirmHistory(
+                                title.trim(),
+                                artist.trim(),
+                                album.trim(),
+                                year.trim(),
+                                genre.trim(),
+                                artworkUrl.trim()
+                            )
+                        } else {
+                            val parsedStart = com.nasmusicdrop.app.data.audio.YouTubeExtractor.parseTimestampToSeconds(startTimeText)
+                            val parsedEnd = if (endTimeText.isNotBlank()) com.nasmusicdrop.app.data.audio.YouTubeExtractor.parseTimestampToSeconds(endTimeText) else 0L
+                            onConfirm(title.trim(), artist.trim(), album.trim(), parsedStart, parsedEnd)
+                        }
                     }
                 },
                 enabled = title.isNotBlank() && artist.isNotBlank()
             ) {
-                Text(stringResource(R.string.metadata_apply_btn))
+                Text(confirmButtonText ?: stringResource(R.string.metadata_apply_btn))
             }
         },
         dismissButton = {
@@ -846,6 +917,369 @@ fun YouTubeManualPickerDialog(
         confirmButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.common_close))
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MetadataActionChips(
+    hasLyrics: Boolean,
+    versionsCount: Int = 0,
+    enabled: Boolean = true,
+    onLyricsClick: () -> Unit,
+    onEditClick: () -> Unit,
+    onVersionsClick: () -> Unit
+) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // Chip Letra
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (hasLyrics)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            else
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier
+                .defaultMinSize(minHeight = 36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onLyricsClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Lyrics,
+                    contentDescription = null,
+                    tint = if (hasLyrics) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = if (hasLyrics) stringResource(R.string.queue_lyrics_yes) else stringResource(R.string.queue_lyrics_add),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (hasLyrics) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Chip Editar
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .defaultMinSize(minHeight = 36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onEditClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(stringResource(R.string.queue_edit), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+        }
+
+        // Chip Versiones
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+            modifier = Modifier
+                .defaultMinSize(minHeight = 36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled, onClick = onVersionsClick)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Default.Album,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                val countText = if (versionsCount > 0) " ($versionsCount)" else ""
+                Text(
+                    stringResource(R.string.queue_versions, countText),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun LyricsEditorDialog(
+    initialQuery: String,
+    initialLyrics: String?,
+    initialSyncedLyrics: String? = null,
+    onSearchLyrics: suspend (String) -> List<com.nasmusicdrop.app.data.metadata.LrclibService.LyricsCandidate>,
+    onDismiss: () -> Unit,
+    onUpdateLyrics: (String?, String?) -> Unit
+) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var editedLyrics by remember(initialLyrics) { mutableStateOf(initialLyrics ?: "") }
+    var currentSyncedLyrics by remember(initialSyncedLyrics) { mutableStateOf(initialSyncedLyrics) }
+    var isEditingText by remember { mutableStateOf(false) }
+
+    var lyricsQuery by remember { mutableStateOf(initialQuery) }
+    var candidateResults by remember { mutableStateOf<List<com.nasmusicdrop.app.data.metadata.LrclibService.LyricsCandidate>>(emptyList()) }
+    var isSearchingLyrics by remember { mutableStateOf(false) }
+    val coroutineScope = rememberCoroutineScope()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Lyrics, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.lyrics_dialog_title),
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+            ) {
+                // Pestañas
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        label = { Text(stringResource(R.string.lyrics_tab_current)) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = selectedTab == 1,
+                        onClick = {
+                            selectedTab = 1
+                            if (candidateResults.isEmpty() && !isSearchingLyrics) {
+                                coroutineScope.launch {
+                                    isSearchingLyrics = true
+                                    candidateResults = onSearchLyrics(lyricsQuery)
+                                    isSearchingLyrics = false
+                                }
+                            }
+                        },
+                        label = { Text(stringResource(R.string.lyrics_tab_search)) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (selectedTab == 0) {
+                    // Modo 0: Ver / Editar letra actual
+                    if (editedLyrics.isNotBlank()) {
+                        if (isEditingText) {
+                            OutlinedTextField(
+                                value = editedLyrics,
+                                onValueChange = { editedLyrics = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                textStyle = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(10.dp)
+                            ) {
+                                Text(
+                                    text = editedLyrics,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    lineHeight = 20.sp
+                                )
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = stringResource(R.string.lyrics_none_assigned),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        selectedTab = 1
+                                        coroutineScope.launch {
+                                            isSearchingLyrics = true
+                                            candidateResults = onSearchLyrics(lyricsQuery)
+                                            isSearchingLyrics = false
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(stringResource(R.string.lyrics_search_lrclib))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Modo 1: Buscador de letras alternativas en LRCLIB
+                    Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = lyricsQuery,
+                                onValueChange = { lyricsQuery = it },
+                                label = { Text(stringResource(R.string.lyrics_search_label)) },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            IconButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        isSearchingLyrics = true
+                                        candidateResults = onSearchLyrics(lyricsQuery)
+                                        isSearchingLyrics = false
+                                    }
+                                },
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.primary)
+                            ) {
+                                Icon(
+                                    Icons.Default.Search,
+                                    contentDescription = stringResource(R.string.nav_search),
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (isSearchingLyrics) {
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                            }
+                        } else if (candidateResults.isEmpty()) {
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                                Text(stringResource(R.string.lyrics_none_found), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(candidateResults) { candidate ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp).fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = candidate.trackName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = "${candidate.artistName}${if (candidate.albumName.isNotBlank()) " · ${candidate.albumName}" else ""}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1
+                                                )
+                                                if (candidate.isSynced) {
+                                                    Text(
+                                                        text = stringResource(R.string.lyrics_synced_badge),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = successColor()
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Button(
+                                                onClick = {
+                                                    editedLyrics = candidate.lyrics
+                                                    currentSyncedLyrics = candidate.syncedLyrics
+                                                    selectedTab = 0
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(stringResource(R.string.lyrics_use_btn), fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onUpdateLyrics(editedLyrics.ifBlank { null }, currentSyncedLyrics)
+                    onDismiss()
+                }
+            ) {
+                Text(stringResource(R.string.lyrics_confirm_btn))
+            }
+        },
+        dismissButton = {
+            Row {
+                if (selectedTab == 0 && editedLyrics.isNotBlank()) {
+                    TextButton(onClick = { isEditingText = !isEditingText }) {
+                        Text(if (isEditingText) stringResource(R.string.lyrics_view_btn) else stringResource(R.string.lyrics_edit_text_btn))
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                TextButton(
+                    onClick = {
+                        onUpdateLyrics(null, null)
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text(stringResource(R.string.lyrics_delete_btn))
+                }
             }
         }
     )

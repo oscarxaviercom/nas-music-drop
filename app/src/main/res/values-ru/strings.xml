@@ -127,6 +127,8 @@
     <string name="guide_s4_body">• Всё нормализуется без клиппинга (true-peak лимитер) до выбранного уровня LUFS:\n  - -16 (Мягко): естественная динамика (классика, акустика, Hi‑Fi).\n  - -14 (Стандарт): стандарт Spotify/YouTube; оптимальный баланс.\n  - -11 (Громко): выше громкость и драйв (авто или Bluetooth-колонки).\n• Кодирование MP3 192k или 320k, теги ID3v2.3, обложка 600×600 и встроенные тексты.\n• При обрезке конца трека автоматически применяется плавное затухание 250 мс.\n• В «Настройках» можно выбрать NAS (автопереключение Локальный/Удалённый) или папку Music/ телефона.</string>
     <string name="guide_s5_title">5. Подключение к NAS (Локально, VPN или порт SMB)</string>
     <string name="guide_s5_body">• Локальный IP (порт 445): для быстрой загрузки в домашнем Wi‑Fi.\n• Удалённый IP / Tailscale + Порт (445 по умолчанию): работает с Tailscale, другим VPN (WireGuard/ZeroTier) или внешним IP/DDNS с пробросом порта на роутере (поддерживается формат host:port).\n• Для безопасности вне дома рекомендуется использовать VPN (Tailscale/WireGuard) вместо открытия SMB напрямую в интернет.</string>
+    <string name="guide_s6_title">6. Ярлыки, Буфер обмена и Редактирование</string>
+    <string name="guide_s6_body">• Ярлыки и Deep Links: удерживайте значок приложения для перехода к Поиску или Вставке и загрузке, либо автоматизируйте через musicdrop://search?q=..., musicdrop://download?q=... и musicdrop://paste.\n• Умный буфер обмена: при возвращении в приложение со скопированной музыкальной ссылкой предлагается загрузка в одно касание.\n• Автоповтор: неудачные загрузки возобновляются автоматически при восстановлении Wi‑Fi или Ethernet.\n• Редактирование из Истории: используйте чипы на карточке в Истории, чтобы изменить текст, метаданные, обложку и папку.</string>
 
     <!-- Search Screen -->
     <string name="search_mic_perm_required">Для распознавания песен требуется доступ к микрофону.</string>
@@ -307,6 +309,9 @@
     <string name="metadata_start_label">Начало (ММ:СС)</string>
     <string name="metadata_end_label">Конец (опц.)</string>
     <string name="metadata_apply_btn">Применить и искать</string>
+    <string name="metadata_year_label">Год</string>
+    <string name="metadata_genre_label">Жанр</string>
+    <string name="metadata_artwork_label">URL обложки</string>
 
     <string name="picker_dialog_title">Выбрать аудио-видео</string>
     <string name="picker_query_placeholder">Исполнитель и трек…</string>

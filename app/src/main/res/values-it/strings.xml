@@ -127,6 +127,8 @@
     <string name="guide_s4_body">• Tutto viene normalizzato senza clipping (limitatore true-peak) al livello LUFS scelto:\n  - -16 (Morbido): dinamica più naturale (classica, acustica, Hi‑Fi).\n  - -14 (Standard): standard Spotify/YouTube; equilibrio ideale.\n  - -11 (Potente): più volume e impatto (auto o casse Bluetooth).\n• Codifica MP3 192k o 320k con tag ID3v2.3, copertina 600×600 e testo incorporato.\n• Se tagli la fine di un brano, viene applicato automaticamente un fade-out dolce di 250 ms.\n• In «Impostazioni» puoi scegliere il NAS (cambio auto Locale/Remoto) o la cartella Music/ del telefono.</string>
     <string name="guide_s5_title">5. Connessione al NAS (Locale, VPN o porta SMB)</string>
     <string name="guide_s5_body">• IP Locale (porta 445): usala per caricamenti rapidi sul Wi‑Fi di casa.\n• IP Remoto / Tailscale + Porta (445 predefinita): funziona con Tailscale, altre VPN (WireGuard/ZeroTier) o IP/dominio DDNS esterno con port forwarding sul router (supporta anche formato host:porta).\n• Per sicurezza, fuori casa è consigliato usare una VPN (Tailscale/WireGuard) invece di esporre SMB direttamente su internet.</string>
+    <string name="guide_s6_title">6. Scorciatoie, Appunti e Modifica</string>
+    <string name="guide_s6_body">• Scorciatoie e Deep Link: tieni premuta l\'icona dell\'app per aprire Cerca o Incolla e scarica, oppure automatizza con musicdrop://search?q=..., musicdrop://download?q=... e musicdrop://paste.\n• Appunti intelligenti: tornando nell\'app con un link musicale copiato, ti propone di scaricarlo con un tocco.\n• Ripresa automatica: i download non riusciti riprendono automaticamente al ritorno di Wi‑Fi o Ethernet.\n• Modifica dalla Cronologia: usa i chip su ogni scheda della Cronologia per aggiornare testo, metadati, copertina e cartella.</string>
 
     <!-- Search Screen -->
     <string name="search_mic_perm_required">È necessario il permesso del microfono per identificare i brani.</string>
@@ -307,6 +309,9 @@
     <string name="metadata_start_label">Inizio (MM:SS)</string>
     <string name="metadata_end_label">Fine (opzionale)</string>
     <string name="metadata_apply_btn">Applica e Cerca</string>
+    <string name="metadata_year_label">Anno</string>
+    <string name="metadata_genre_label">Genere</string>
+    <string name="metadata_artwork_label">URL copertina</string>
 
     <string name="picker_dialog_title">Scegli video audio</string>
     <string name="picker_query_placeholder">Artista e brano…</string>
