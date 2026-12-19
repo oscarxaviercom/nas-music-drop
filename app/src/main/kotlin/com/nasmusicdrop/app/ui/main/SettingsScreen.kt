@@ -847,8 +847,15 @@ fun SettingsScreen(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val appVersion = remember(context) {
+                        try {
+                            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+                        } catch (_: Exception) {
+                            ""
+                        }
+                    }
                     Text(
-                        text = stringResource(R.string.settings_about_version),
+                        text = stringResource(R.string.settings_about_version, appVersion),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface

@@ -13,8 +13,8 @@ android {
     applicationId = "com.nasmusicdrop.app"
     minSdk = 26
     targetSdk = 35
-    versionCode = 51
-    versionName = "2.4.7"
+    versionCode = 52
+    versionName = "2.4.8"
   }
 
   signingConfigs {
@@ -106,7 +106,7 @@ dependencies {
   implementation("io.github.lijieqing:lame:1.0.1032")
 
   // NewPipeExtractor para resolución robusta de YouTube
-  implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
+  implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
 
   testImplementation("junit:junit:4.13.2")
 }

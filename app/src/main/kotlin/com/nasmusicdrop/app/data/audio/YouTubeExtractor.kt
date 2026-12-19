@@ -1,6 +1,7 @@
 package com.nasmusicdrop.app.data.audio
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -50,6 +51,12 @@ class SimpleDownloader : Downloader() {
             val responseMessage = conn.responseMessage ?: ""
             val responseHeaders = conn.headerFields.filterKeys { it != null }
 
+            if (responseCode !in 200..299) {
+                val host = try { URL(url).host } catch (_: Exception) { "unknown" }
+                val clientParam = Regex("""[?&]c=([^&]+)""").find(url)?.groupValues?.getOrNull(1)
+                Log.w("YouTubeExtractor", "NewPipe HTTP $responseCode ($responseMessage) | $httpMethod $host${if (clientParam != null) " | client=$clientParam" else ""}")
+            }
+
             val inputStream: InputStream = if (responseCode in 200..399) {
                 conn.inputStream
             } else {
@@ -65,6 +72,22 @@ class SimpleDownloader : Downloader() {
 }
 
 object YouTubeExtractor {
+
+    private const val TAG = "YouTubeExtractor"
+
+    private fun extractClientHint(streamUrl: String): String {
+        return Regex("""[?&]c=([^&]+)""").find(streamUrl)?.groupValues?.getOrNull(1) ?: "unknown"
+    }
+
+    private fun classifyHttpError(code: Int): String {
+        return when (code) {
+            403 -> "HTTP 403 Forbidden (posible bloqueo PO token / firma / IP)"
+            404 -> "HTTP 404 Not Found (posible URL caducada)"
+            410 -> "HTTP 410 Gone (URL caducada)"
+            429 -> "HTTP 429 Too Many Requests (rate limit)"
+            else -> "HTTP $code"
+        }
+    }
 
     data class VideoInfo(
         val videoId: String,
@@ -308,6 +331,7 @@ object YouTubeExtractor {
                 streamUrl = cached.url
                 mimeType = cached.mimeType
                 bitrateKbps = cached.bitrateKbps
+                Log.i(TAG, "Stream cache HIT | videoId=$videoId | client=${extractClientHint(streamUrl)} | mime=$mimeType | bitrate=${bitrateKbps}k")
             } else {
                 ensureNewPipeInit()
                 onProgress(15, "Resolviendo stream oficial con NewPipeExtractor...")
@@ -317,6 +341,7 @@ object YouTubeExtractor {
 
                 val audioStreams = streamInfo.audioStreams
                 if (audioStreams.isNullOrEmpty()) {
+                    Log.w(TAG, "NewPipe sin audioStreams | videoId=$videoId")
                     return@withContext AudioDownloadResult(
                         success = false,
                         error = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_no_audio_streams)
@@ -328,12 +353,14 @@ object YouTubeExtractor {
                 streamUrl = selectedStream.content
                 mimeType = selectedStream.format?.mimeType ?: "audio/mp4"
                 bitrateKbps = selectedStream.averageBitrate / 1000
+                Log.i(TAG, "Stream resuelto con NewPipe | videoId=$videoId | client=${extractClientHint(streamUrl)} | delivery=${selectedStream.deliveryMethod} | mime=$mimeType | bitrate=${bitrateKbps}k")
                 cacheStream("yt_$videoId", streamUrl, mimeType, bitrateKbps)
             }
 
             onProgress(30, "Descargando audio de alta fidelidad (${bitrateKbps}k)...")
-            return@withContext downloadStreamToFile(streamUrl, mimeType, destFile, onProgress)
+            return@withContext downloadStreamToFile(streamUrl, mimeType, destFile, onProgress, cacheKey = "yt_$videoId")
         } catch (e: Exception) {
+            Log.e(TAG, "Excepción NewPipe al resolver videoId=$videoId | ${e.javaClass.name}: ${e.message}", e)
             try { destFile.delete() } catch (_: Exception) {}
             return@withContext AudioDownloadResult(
                 success = false,
@@ -366,9 +393,11 @@ object YouTubeExtractor {
         streamUrl: String,
         mimeType: String,
         destFile: File,
-        onProgress: (percent: Int, statusText: String) -> Unit
+        onProgress: (percent: Int, statusText: String) -> Unit,
+        cacheKey: String? = null
     ): AudioDownloadResult = withContext(Dispatchers.IO) {
         val chunkSize = 1_572_864L // 1.5 MB por bloque para evitar throttling de YouTube CDN
+        val clientHint = extractClientHint(streamUrl)
         var downloadedBytes = 0L
         var totalBytes = Regex("""[?&]clen=(\d+)""").find(streamUrl)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
         var attempt = 0
@@ -377,6 +406,7 @@ object YouTubeExtractor {
 
         while (attempt < maxAttempts) {
             attempt++
+            var lastHttpCode = -1
             val currentOffset = if (destFile.exists()) destFile.length() else 0L
             downloadedBytes = currentOffset
             appendMode = currentOffset > 0L
@@ -401,7 +431,17 @@ object YouTubeExtractor {
 
             try {
                 val respCode = streamConn.responseCode
+                lastHttpCode = respCode
                 val isPartial = respCode == 206
+
+                if (respCode >= 400) {
+                    val cause = classifyHttpError(respCode)
+                    Log.w(TAG, "Intento $attempt/$maxAttempts | client=$clientHint | $cause | offset=$currentOffset | total=$totalBytes")
+                    if (respCode == 403 || respCode == 404 || respCode == 410) {
+                        cacheKey?.let { streamCache.remove(it) }
+                    }
+                    throw java.io.IOException("$cause (client=$clientHint)")
+                }
 
                 if (!isPartial) {
                     // El servidor devolvió 200 (sin soporte Range, ej. SoundCloud): leer flujo completo desde 0
@@ -490,6 +530,18 @@ object YouTubeExtractor {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val reason = when {
+                    lastHttpCode >= 400 -> classifyHttpError(lastHttpCode)
+                    e is java.net.SocketTimeoutException -> "Corte de red (timeout)"
+                    e is java.net.UnknownHostException -> "Corte de red (DNS/sin conexión)"
+                    e is java.io.IOException -> "Corte de red / E/S"
+                    else -> "Error"
+                }
+                Log.w(
+                    TAG,
+                    "Fallo intento $attempt/$maxAttempts | client=$clientHint | http=$lastHttpCode | motivo=$reason | excepción=${e.javaClass.name}: ${e.message}",
+                    e
+                )
                 if (attempt >= maxAttempts) {
                     try { destFile.delete() } catch (_: Exception) {}
                     return@withContext AudioDownloadResult(
@@ -534,7 +586,13 @@ object YouTubeExtractor {
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
                 setRequestProperty("Range", "bytes=$rangeStart-$rangeEnd")
             }
+            var chunkHttpCode = -1
             try {
+                chunkHttpCode = conn.responseCode
+                if (chunkHttpCode >= 400) {
+                    val cause = classifyHttpError(chunkHttpCode)
+                    throw java.io.IOException("$cause (bloque $rangeStart-$rangeEnd)")
+                }
                 val baos = ByteArrayOutputStream((rangeEnd - rangeStart + 1).toInt().coerceAtLeast(65536))
                 conn.inputStream.use { input ->
                     val buf = ByteArray(65536)
@@ -550,6 +608,7 @@ object YouTubeExtractor {
                 throw e
             } catch (e: Exception) {
                 lastErr = e
+                Log.w(TAG, "Fallo bloque $rangeStart-$rangeEnd intento $attempt/$maxChunkAttempts | client=${extractClientHint(streamUrl)} | http=$chunkHttpCode | ${e.javaClass.simpleName}: ${e.message}")
                 if (attempt < maxChunkAttempts) {
                     kotlinx.coroutines.delay(500L * attempt)
                 }
