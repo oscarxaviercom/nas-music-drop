@@ -821,8 +821,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     sealed class RecognitionUiState {
         data object Idle : RecognitionUiState()
-        data class Listening(val progress: Float, val amplitude: Float) : RecognitionUiState()
-        data object Identifying : RecognitionUiState()
+        data class Listening(val progress: Float, val amplitude: Float, val isNoisyRetry: Boolean = false) : RecognitionUiState()
+        data class Identifying(val isNoisyRetry: Boolean = false) : RecognitionUiState()
         data class MatchFound(val track: ExternalTrack) : RecognitionUiState()
         data object NoMatch : RecognitionUiState()
         data class Error(val message: String) : RecognitionUiState()
@@ -832,17 +832,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val recognitionState: StateFlow<RecognitionUiState> = _recognitionState.asStateFlow()
     private var recognitionJob: kotlinx.coroutines.Job? = null
 
-    fun startAudioRecognition() {
+    fun startAudioRecognition(noisyEnvironment: Boolean = false) {
         previewPlayer.stopPreview()
         recognitionJob?.cancel()
         recognitionJob = viewModelScope.launch {
-            _recognitionState.value = RecognitionUiState.Listening(0f, 0f)
+            _recognitionState.value = RecognitionUiState.Listening(0f, 0f, noisyEnvironment)
             val result = com.nasmusicdrop.app.data.recognition.ShazamRecognizer.recordAndRecognize(
-                onListeningProgress = { prog, amp ->
-                    _recognitionState.value = RecognitionUiState.Listening(prog, amp)
+                noisyEnvironment = noisyEnvironment,
+                onListeningProgress = { prog, amp, isNoisyRetry ->
+                    _recognitionState.value = RecognitionUiState.Listening(prog, amp, isNoisyRetry)
                 },
-                onAnalyzing = {
-                    _recognitionState.value = RecognitionUiState.Identifying
+                onAnalyzing = { isNoisyRetry ->
+                    _recognitionState.value = RecognitionUiState.Identifying(isNoisyRetry)
                 }
             )
             _recognitionState.value = when (result) {

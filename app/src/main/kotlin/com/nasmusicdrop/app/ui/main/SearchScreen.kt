@@ -395,9 +395,9 @@ fun AudioRecognitionDialog(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = stringResource(R.string.recog_move_closer),
+                            text = if (state.isNoisyRetry) stringResource(R.string.recog_noisy_retry) else stringResource(R.string.recog_move_closer),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (state.isNoisyRetry) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
@@ -411,7 +411,7 @@ fun AudioRecognitionDialog(
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = stringResource(R.string.recog_analyzing),
+                            text = if (state.isNoisyRetry) stringResource(R.string.recog_noisy_retry) else stringResource(R.string.recog_analyzing),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

@@ -152,6 +152,7 @@
     <string name="recog_no_match">No match found</string>
     <string name="recog_error">Could not listen</string>
     <string name="recog_move_closer">Hold your phone closer to the sound source…</string>
+    <string name="recog_noisy_retry">Listening more closely in noisy environment…</string>
     <string name="recog_analyzing">Analyzing acoustic fingerprint…</string>
     <string name="recog_no_match_msg">No song could be identified. Try holding your phone closer to the speaker or reducing background noise.</string>
     <string name="common_download">Download</string>
