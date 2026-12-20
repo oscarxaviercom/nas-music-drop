@@ -79,6 +79,15 @@ object YouTubeExtractor {
         return Regex("""[?&]c=([^&]+)""").find(streamUrl)?.groupValues?.getOrNull(1) ?: "unknown"
     }
 
+    private fun userAgentForClient(clientHint: String): String {
+        return when (clientHint.uppercase()) {
+            "VISIONOS" -> "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+            "IOS", "IOS_MUSIC", "IOS_EMBEDDED_PLAYER" -> "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)"
+            "ANDROID", "ANDROID_MUSIC", "ANDROID_VR" -> "com.google.android.youtube/19.29.37 (Linux; U; Android 14) gzip"
+            else -> "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        }
+    }
+
     private fun classifyHttpError(code: Int): String {
         return when (code) {
             403 -> "HTTP 403 Forbidden (posible bloqueo PO token / firma / IP)"
@@ -332,38 +341,63 @@ object YouTubeExtractor {
             val bitrateKbps: Int
 
             if (cached != null) {
-                streamUrl = cached.url
-                mimeType = cached.mimeType
-                bitrateKbps = cached.bitrateKbps
-                Log.i(TAG, "Stream cache HIT | videoId=$videoId | fmt=$normalizedFmt | client=${extractClientHint(streamUrl)} | mime=$mimeType | bitrate=${bitrateKbps}k")
-            } else {
-                ensureNewPipeInit()
-                onProgress(15, "Resolviendo stream oficial con NewPipeExtractor...")
-
-                val videoUrl = "https://www.youtube.com/watch?v=$videoId"
-                val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
-
-                val audioStreams = streamInfo.audioStreams
-                if (audioStreams.isNullOrEmpty()) {
-                    Log.w(TAG, "NewPipe sin audioStreams | videoId=$videoId")
-                    return@withContext AudioDownloadResult(
-                        success = false,
-                        error = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_no_audio_streams)
-                    )
+                val cachedClient = extractClientHint(cached.url)
+                Log.i(TAG, "Stream cache HIT | videoId=$videoId | fmt=$normalizedFmt | client=$cachedClient | mime=${cached.mimeType} | bitrate=${cached.bitrateKbps}k")
+                onProgress(30, "Descargando audio de alta fidelidad (${cached.bitrateKbps}k)...")
+                val cachedRes = downloadStreamToFile(cached.url, cached.mimeType, destFile, onProgress, cacheKey = cacheKey)
+                if (cachedRes.success) {
+                    return@withContext cachedRes.copy(bitrateKbps = cached.bitrateKbps)
                 }
-
-                // Selección según formato preferido: OPUS (itag 251) recomendado, o AAC (itag 140)
-                val selectedStream = selectBestAudioStream(audioStreams, normalizedFmt) ?: audioStreams[0]
-                streamUrl = selectedStream.content
-                mimeType = selectedStream.format?.mimeType ?: "audio/mp4"
-                bitrateKbps = (selectedStream.averageBitrate / 1000).coerceAtLeast(0)
-                Log.i(TAG, "Stream resuelto con NewPipe | videoId=$videoId | fmt=$normalizedFmt | client=${extractClientHint(streamUrl)} | delivery=${selectedStream.deliveryMethod} | mime=$mimeType | bitrate=${bitrateKbps}k")
-                cacheStream(cacheKey, streamUrl, mimeType, bitrateKbps)
+                // Si la URL en caché falló (ej. 403/404/410), invalidarla y re-resolver con NewPipe
+                streamCache.remove(cacheKey)
+                try { destFile.delete() } catch (_: Exception) {}
+                Log.w(TAG, "URL en caché falló (${cachedRes.error}). Re-resolviendo con NewPipe...")
             }
 
-            onProgress(30, "Descargando audio de alta fidelidad (${bitrateKbps}k)...")
-            val dl = downloadStreamToFile(streamUrl, mimeType, destFile, onProgress, cacheKey = cacheKey)
-            return@withContext dl.copy(bitrateKbps = bitrateKbps)
+            ensureNewPipeInit()
+            onProgress(15, "Resolviendo stream oficial con NewPipeExtractor...")
+
+            val videoUrl = "https://www.youtube.com/watch?v=$videoId"
+            val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
+
+            val audioStreams = streamInfo.audioStreams
+            if (audioStreams.isNullOrEmpty()) {
+                Log.w(TAG, "NewPipe sin audioStreams | videoId=$videoId")
+                return@withContext AudioDownloadResult(
+                    success = false,
+                    error = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_no_audio_streams)
+                )
+            }
+
+            // Ordenar candidatos distintos: primero formato preferido, luego alternativo (OPUS <-> AAC), después el resto por bitrate
+            val candidates = orderCandidateAudioStreams(audioStreams, normalizedFmt)
+            var lastFailure: AudioDownloadResult? = null
+
+            for ((idx, candidate) in candidates.take(4).withIndex()) {
+                val cUrl = candidate.content
+                val cMime = candidate.format?.mimeType ?: "audio/mp4"
+                val cBitrate = (candidate.averageBitrate / 1000).coerceAtLeast(0)
+                val cClient = extractClientHint(cUrl)
+                Log.i(
+                    TAG,
+                    "Candidato #${idx + 1}/${candidates.take(4).size} | videoId=$videoId | fmt=$normalizedFmt | client=$cClient | delivery=${candidate.deliveryMethod} | mime=$cMime | bitrate=${cBitrate}k"
+                )
+                onProgress(30, if (idx == 0) "Descargando audio de alta fidelidad (${cBitrate}k)..." else "Probando stream alternativo (${cBitrate}k)...")
+
+                try { destFile.delete() } catch (_: Exception) {}
+                val dl = downloadStreamToFile(cUrl, cMime, destFile, onProgress, cacheKey = cacheKey, maxAttempts = if (idx == 0) 2 else 2)
+                if (dl.success) {
+                    cacheStream(cacheKey, cUrl, cMime, cBitrate)
+                    return@withContext dl.copy(bitrateKbps = cBitrate)
+                }
+                lastFailure = dl
+                Log.w(TAG, "Candidato #${idx + 1} falló | client=$cClient | mime=$cMime | ${dl.error}")
+            }
+
+            return@withContext lastFailure ?: AudioDownloadResult(
+                success = false,
+                error = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_no_audio_streams)
+            )
         } catch (e: Exception) {
             Log.e(TAG, "Excepción NewPipe al resolver videoId=$videoId | ${e.javaClass.name}: ${e.message}", e)
             try { destFile.delete() } catch (_: Exception) {}
@@ -399,14 +433,15 @@ object YouTubeExtractor {
         mimeType: String,
         destFile: File,
         onProgress: (percent: Int, statusText: String) -> Unit,
-        cacheKey: String? = null
+        cacheKey: String? = null,
+        maxAttempts: Int = 4
     ): AudioDownloadResult = withContext(Dispatchers.IO) {
         val chunkSize = 1_572_864L // 1.5 MB por bloque para evitar throttling de YouTube CDN
         val clientHint = extractClientHint(streamUrl)
+        val requestUserAgent = userAgentForClient(clientHint)
         var downloadedBytes = 0L
         var totalBytes = Regex("""[?&]clen=(\d+)""").find(streamUrl)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: -1L
         var attempt = 0
-        val maxAttempts = 4
         var appendMode = false
 
         while (attempt < maxAttempts) {
@@ -430,7 +465,7 @@ object YouTubeExtractor {
                 connectTimeout = 15000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                setRequestProperty("User-Agent", requestUserAgent)
                 setRequestProperty("Range", "bytes=$currentOffset-$requestRangeEnd")
             }
 
@@ -588,7 +623,7 @@ object YouTubeExtractor {
                 connectTimeout = 15000
                 readTimeout = 15000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                setRequestProperty("User-Agent", userAgentForClient(extractClientHint(streamUrl)))
                 setRequestProperty("Range", "bytes=$rangeStart-$rangeEnd")
             }
             var chunkHttpCode = -1
@@ -622,6 +657,27 @@ object YouTubeExtractor {
             }
         }
         throw lastErr ?: RuntimeException("Error descargando bloque $rangeStart-$rangeEnd")
+    }
+
+    private fun orderCandidateAudioStreams(
+        audioStreams: List<org.schabi.newpipe.extractor.stream.AudioStream>,
+        preferredFormat: String = "OPUS"
+    ): List<org.schabi.newpipe.extractor.stream.AudioStream> {
+        val fmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(preferredFormat)
+        val isOpus: (org.schabi.newpipe.extractor.stream.AudioStream) -> Boolean = {
+            val mime = it.format?.mimeType?.lowercase() ?: ""
+            val suffix = it.format?.suffix?.lowercase() ?: ""
+            mime.contains("opus") || mime.contains("webm") || suffix == "opus" || suffix == "webm"
+        }
+        val isAac: (org.schabi.newpipe.extractor.stream.AudioStream) -> Boolean = {
+            val mime = it.format?.mimeType?.lowercase() ?: ""
+            mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")
+        }
+        val opusList = audioStreams.filter(isOpus).sortedByDescending { it.averageBitrate }
+        val aacList = audioStreams.filter(isAac).sortedByDescending { it.averageBitrate }
+        val rest = audioStreams.filter { !isOpus(it) && !isAac(it) }.sortedByDescending { it.averageBitrate }
+        val ordered = if (fmt == "OPUS") opusList + aacList + rest else aacList + opusList + rest
+        return ordered.distinctBy { it.content }
     }
 
     private fun selectBestAudioStream(
