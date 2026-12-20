@@ -881,6 +881,20 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                         }
 
                         if (saveSuccess) {
+                            val wasOverwrite = forceOverwriteItems.remove(itemId)
+                            val oldDuplicatePath = currentQueueItem?.duplicatePath
+                            if (wasOverwrite && !oldDuplicatePath.isNullOrBlank() && oldDuplicatePath != finalStoragePath) {
+                                try {
+                                    if (oldDuplicatePath.startsWith("Music/")) {
+                                        com.nasmusicdrop.app.data.local.LocalStorageService.deleteTrackByRemotePath(appContext, oldDuplicatePath)
+                                    } else {
+                                        SmbNasService.deleteTrack(config, oldDuplicatePath)
+                                    }
+                                    Log.i(TAG, "Archivo duplicado antiguo eliminado al sobrescribir: $oldDuplicatePath")
+                                } catch (e: Exception) {
+                                    Log.w(TAG, "No se pudo eliminar duplicado antiguo ($oldDuplicatePath): ${e.message}")
+                                }
+                            }
                             repository.addHistoryItem(
                                 UploadHistoryItem(
                                     title = finalTitleToUse,

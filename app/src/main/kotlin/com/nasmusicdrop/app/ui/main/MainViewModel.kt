@@ -607,14 +607,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val isLocal = item.remotePath.startsWith("Music/")
                 val currentExt = item.remotePath.substringAfterLast('.', "").lowercase().ifBlank {
                     when (item.audioFormat.uppercase()) {
-                        "OPUS" -> "opus"
                         "AAC" -> "m4a"
                         "FLAC" -> "flac"
                         else -> "mp3"
                     }
                 }
                 val currentMime = when (currentExt) {
-                    "opus", "ogg" -> "audio/ogg"
                     "m4a", "aac" -> "audio/mp4"
                     "flac" -> "audio/flac"
                     else -> "audio/mpeg"

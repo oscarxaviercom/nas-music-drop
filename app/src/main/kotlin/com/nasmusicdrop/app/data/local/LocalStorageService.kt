@@ -85,7 +85,7 @@ object LocalStorageService {
         try {
             val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
 
-            val audioExts = listOf("opus", "m4a", "aac", "flac", "mp3")
+            val audioExts = listOf("m4a", "aac", "flac", "mp3")
             val candidateArtistDirs = linkedSetOf<File>()
             for (artist in artistVariants) {
                 val safeArtist = sanitizeFilename(artist)
