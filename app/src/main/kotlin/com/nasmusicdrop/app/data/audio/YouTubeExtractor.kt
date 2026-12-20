@@ -327,7 +327,7 @@ object YouTubeExtractor {
     suspend fun downloadAudioStream(
         context: Context,
         videoId: String,
-        preferredFormat: String = "OPUS",
+        preferredFormat: String = "AAC",
         onProgress: (percent: Int, statusText: String) -> Unit
     ): AudioDownloadResult = withContext(Dispatchers.IO) {
         val normalizedFmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(preferredFormat)
@@ -661,49 +661,29 @@ object YouTubeExtractor {
 
     private fun orderCandidateAudioStreams(
         audioStreams: List<org.schabi.newpipe.extractor.stream.AudioStream>,
-        preferredFormat: String = "OPUS"
+        preferredFormat: String = "AAC"
     ): List<org.schabi.newpipe.extractor.stream.AudioStream> {
-        val fmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(preferredFormat)
-        val isOpus: (org.schabi.newpipe.extractor.stream.AudioStream) -> Boolean = {
-            val mime = it.format?.mimeType?.lowercase() ?: ""
-            val suffix = it.format?.suffix?.lowercase() ?: ""
-            mime.contains("opus") || mime.contains("webm") || suffix == "opus" || suffix == "webm"
-        }
         val isAac: (org.schabi.newpipe.extractor.stream.AudioStream) -> Boolean = {
             val mime = it.format?.mimeType?.lowercase() ?: ""
             mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")
         }
-        val opusList = audioStreams.filter(isOpus).sortedByDescending { it.averageBitrate }
         val aacList = audioStreams.filter(isAac).sortedByDescending { it.averageBitrate }
-        val rest = audioStreams.filter { !isOpus(it) && !isAac(it) }.sortedByDescending { it.averageBitrate }
-        val ordered = if (fmt == "OPUS") opusList + aacList + rest else aacList + opusList + rest
-        return ordered.distinctBy { it.content }
+        val rest = audioStreams.filter { !isAac(it) }.sortedByDescending { it.averageBitrate }
+        return (aacList + rest).distinctBy { it.content }
     }
 
     private fun selectBestAudioStream(
         audioStreams: List<org.schabi.newpipe.extractor.stream.AudioStream>?,
-        preferredFormat: String = "OPUS"
+        preferredFormat: String = "AAC"
     ): org.schabi.newpipe.extractor.stream.AudioStream? {
         if (audioStreams.isNullOrEmpty()) return null
-        val fmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(preferredFormat)
-        val opusStream = audioStreams
-            .filter {
-                val mime = it.format?.mimeType?.lowercase() ?: ""
-                val suffix = it.format?.suffix?.lowercase() ?: ""
-                mime.contains("opus") || mime.contains("webm") || suffix == "opus" || suffix == "webm"
-            }
-            .maxByOrNull { it.averageBitrate }
         val hardwareAac = audioStreams
             .filter {
                 val mime = it.format?.mimeType?.lowercase() ?: ""
                 (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")) && it.averageBitrate >= 96_000
             }
             .maxByOrNull { it.averageBitrate }
-
-        return when (fmt) {
-            "OPUS" -> opusStream ?: hardwareAac ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
-            else -> hardwareAac ?: opusStream ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
-        }
+        return hardwareAac ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
     }
 
     suspend fun getAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {

@@ -104,24 +104,30 @@ data class UploadHistoryItem(
 
 fun sanitizeAudioFormat(format: String?): String {
     return when (format?.uppercase()) {
-        "OPUS", "AAC", "MP3" -> format.uppercase()
-        else -> "OPUS"
+        "AAC", "FLAC", "MP3" -> format.uppercase()
+        else -> "AAC"
     }
 }
 
 /**
- * Normaliza y valida el bitrate guardado en preferencias eliminando cualquier valor heredado > 192 (como 320 kbps).
- * - MP3: máximo 192 kbps (sin opción 0 / original).
- * - OPUS / AAC: 0 = Original / Sin recodificar (recomendado), o 160 / 192 kbps.
+ * Normaliza y valida el bitrate guardado en preferencias eliminando cualquier valor heredado > 192 (como 320 kbps) en MP3.
+ * - MP3: 128 / 160 / 192 kbps (máx. 192 kbps).
+ * - AAC: 0 = Original, o 128 / 160 / 192 / 256 kbps.
+ * - FLAC: 0 = Lossless / Sin pérdida.
  */
 fun sanitizeBitrateForFormat(format: String, bitrateKbps: Int): Int {
     return when (sanitizeAudioFormat(format)) {
-        "MP3" -> if (bitrateKbps in 64..192) bitrateKbps else 192
+        "MP3" -> when (bitrateKbps) {
+            128, 160, 192 -> bitrateKbps
+            in 64..192 -> bitrateKbps
+            else -> 192
+        }
         "AAC" -> when (bitrateKbps) {
-            0, 160, 192 -> bitrateKbps
+            0, 128, 160, 192, 256 -> bitrateKbps
             else -> 0
         }
-        else -> 0 // OPUS usa Original / Sin recodificar por defecto
+        "FLAC" -> 0
+        else -> 0
     }
 }
 
@@ -136,8 +142,8 @@ data class NasConfig(
     val baseAudioPath: String = "Audio",
     val normalizeVolume: Boolean = true,
     val targetLufs: Double = -14.0,
-    val audioFormat: String = "OPUS", // "OPUS" (recomendado), "AAC", "MP3" (heredada)
-    val bitrateKbps: Int = 0, // 0 = Original/Sin recodificar (Opus/AAC); máx 192 kbps (MP3/AAC)
+    val audioFormat: String = "AAC", // "AAC" (.m4a, recomendado), "FLAC", "MP3" (heredada)
+    val bitrateKbps: Int = 0, // 0 = Original/Sin recodificar (AAC) / Lossless (FLAC); máx 192 kbps (MP3)
     val autoSelectBestIp: Boolean = true,
     val checkDuplicates: Boolean = true,
     val saveFolderCoverJpg: Boolean = false,

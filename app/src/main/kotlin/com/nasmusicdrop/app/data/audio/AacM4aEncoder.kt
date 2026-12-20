@@ -46,7 +46,7 @@ object AacM4aEncoder {
         onProgress: (percent: Int, statusText: String) -> Unit = { _, _ -> }
     ): EncodeResult = withContext(Dispatchers.IO) {
         val safeBitrate = when (bitrateKbps) {
-            160 -> 160
+            128, 160, 192, 256 -> bitrateKbps
             else -> 192
         }
         val outputFile = File(context.cacheDir, "aac_out_${System.currentTimeMillis()}.m4a")

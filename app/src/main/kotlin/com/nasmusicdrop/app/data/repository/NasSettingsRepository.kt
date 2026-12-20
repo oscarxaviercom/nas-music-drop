@@ -162,9 +162,9 @@ class NasSettingsRepository private constructor(context: Context) {
             baseAudioPath = prefs.getString("base_audio_path", "Audio") ?: "Audio",
             normalizeVolume = prefs.getBoolean("normalize_volume", true),
             targetLufs = prefs.getFloat("target_lufs", -14.0f).toDouble(),
-            audioFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(prefs.getString("audio_format", "OPUS")),
+            audioFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(prefs.getString("audio_format", "AAC")),
             bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(
-                prefs.getString("audio_format", "OPUS") ?: "OPUS",
+                prefs.getString("audio_format", "AAC") ?: "AAC",
                 prefs.getInt("bitrate_kbps", 0)
             ),
             autoSelectBestIp = prefs.getBoolean("auto_select_best_ip", true),

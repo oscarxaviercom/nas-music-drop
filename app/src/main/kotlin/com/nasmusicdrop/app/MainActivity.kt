@@ -196,7 +196,10 @@ class MainActivity : ComponentActivity() {
                                             .heightIn(max = 260.dp)
                                             .verticalScroll(rememberScrollState())
                                     ) {
-                                        Text(st.info.releaseNotes, style = MaterialTheme.typography.bodySmall)
+                                        Text(
+                                            text = formatReleaseNotesMarkdown(st.info.releaseNotes),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
                                     }
                                 }
                             },
@@ -445,6 +448,70 @@ fun GlobalAudioMiniPlayer(
                         .fillMaxWidth()
                         .height(20.dp)
                 )
+            }
+        }
+    }
+}
+
+private fun formatReleaseNotesMarkdown(raw: String): androidx.compose.ui.text.AnnotatedString {
+    val lines = raw.replace("\r\n", "\n").lines()
+    return androidx.compose.ui.text.buildAnnotatedString {
+        lines.forEachIndexed { index, rawLine ->
+            val trimmed = rawLine.trimEnd()
+            val isHeading = trimmed.startsWith("#")
+            val content = when {
+                isHeading -> trimmed.trimStart('#').trim()
+                trimmed.startsWith("- ") -> "• ${trimmed.drop(2)}"
+                trimmed.startsWith("* ") -> "• ${trimmed.drop(2)}"
+                else -> trimmed
+            }
+
+            val startIdx = length
+            var i = 0
+            while (i < content.length) {
+                if (content.startsWith("**", i)) {
+                    val end = content.indexOf("**", i + 2)
+                    if (end != -1) {
+                        val boldStart = length
+                        append(content.substring(i + 2, end))
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold),
+                            boldStart,
+                            length
+                        )
+                        i = end + 2
+                        continue
+                    }
+                }
+                if (content[i] == '`') {
+                    val end = content.indexOf('`', i + 1)
+                    if (end != -1) {
+                        val codeStart = length
+                        append(content.substring(i + 1, end))
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            codeStart,
+                            length
+                        )
+                        i = end + 1
+                        continue
+                    }
+                }
+                append(content[i])
+                i++
+            }
+            if (isHeading && length > startIdx) {
+                addStyle(
+                    androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold),
+                    startIdx,
+                    length
+                )
+            }
+            if (index < lines.lastIndex) {
+                append("\n")
             }
         }
     }

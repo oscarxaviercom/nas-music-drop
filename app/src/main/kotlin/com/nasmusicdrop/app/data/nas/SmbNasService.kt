@@ -710,7 +710,8 @@ object SmbNasService {
     ): File? = withContext(Dispatchers.IO) {
         val sharePrefix = "${config.shareName}/"
         val smbRelativePath = remotePath.removePrefix(sharePrefix).replace("/", "\\").trimStart('\\')
-        val outFile = File(cacheDir, "history_play_${smbRelativePath.hashCode()}.mp3")
+        val ext = smbRelativePath.substringAfterLast('.', "mp3").lowercase().takeIf { it.length in 2..5 } ?: "mp3"
+        val outFile = File(cacheDir, "history_play_${smbRelativePath.hashCode()}.$ext")
         if (outFile.exists() && outFile.length() > 10000) {
             return@withContext outFile
         }
@@ -761,7 +762,8 @@ object SmbNasService {
     fun clearCachedTrack(config: NasConfig, remotePath: String, cacheDir: File) {
         val sharePrefix = "${config.shareName}/"
         val smbRelativePath = remotePath.removePrefix(sharePrefix).replace("/", "\\").trimStart('\\')
-        val outFile = File(cacheDir, "history_play_${smbRelativePath.hashCode()}.mp3")
+        val ext = smbRelativePath.substringAfterLast('.', "mp3").lowercase().takeIf { it.length in 2..5 } ?: "mp3"
+        val outFile = File(cacheDir, "history_play_${smbRelativePath.hashCode()}.$ext")
         if (outFile.exists()) outFile.delete()
     }
 

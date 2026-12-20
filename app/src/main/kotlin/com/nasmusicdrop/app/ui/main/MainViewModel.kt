@@ -605,12 +605,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val isLocal = item.remotePath.startsWith("Music/")
+                val currentExt = item.remotePath.substringAfterLast('.', "").lowercase().ifBlank {
+                    when (item.audioFormat.uppercase()) {
+                        "OPUS" -> "opus"
+                        "AAC" -> "m4a"
+                        "FLAC" -> "flac"
+                        else -> "mp3"
+                    }
+                }
+                val currentMime = when (currentExt) {
+                    "opus", "ogg" -> "audio/ogg"
+                    "m4a", "aac" -> "audio/mp4"
+                    "flac" -> "audio/flac"
+                    else -> "audio/mpeg"
+                }
                 val sourceFile: java.io.File? = if (isLocal) {
                     val musicDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC)
                     val rel = item.remotePath.removePrefix("Music/")
                     val localFile = java.io.File(musicDir, rel)
                     if (localFile.exists() && localFile.length() > 0) {
-                        val tempCopy = java.io.File(app.cacheDir, "edit_src_${System.currentTimeMillis()}.mp3")
+                        val tempCopy = java.io.File(app.cacheDir, "edit_src_${System.currentTimeMillis()}.$currentExt")
                         localFile.copyTo(tempCopy, overwrite = true)
                         tempCopy
                     } else null
@@ -630,20 +644,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     com.nasmusicdrop.app.data.audio.Id3TagWriter.downloadAndResizeArtwork(cleanArtUrl, 600)
                 } else null
 
-                val taggedFile = com.nasmusicdrop.app.data.audio.Id3TagWriter.applyId3v23Tags(
-                    mp3File = sourceFile,
-                    tagData = com.nasmusicdrop.app.data.audio.Id3TagWriter.TagData(
-                        title = cleanTitle,
-                        artist = cleanArtist,
-                        album = cleanAlbum,
-                        year = cleanYear,
-                        genre = cleanGenre,
-                        trackNumber = newTrackNumber.coerceAtLeast(1),
-                        artworkUrl = cleanArtUrl,
-                        artworkBytes = coverBytes,
-                        lyrics = cleanLyrics
-                    )
+                val tagData = com.nasmusicdrop.app.data.audio.Id3TagWriter.TagData(
+                    title = cleanTitle,
+                    artist = cleanArtist,
+                    album = cleanAlbum,
+                    year = cleanYear,
+                    genre = cleanGenre,
+                    trackNumber = newTrackNumber.coerceAtLeast(1),
+                    artworkUrl = cleanArtUrl,
+                    artworkBytes = coverBytes,
+                    lyrics = cleanLyrics
                 )
+                val taggedFile = if (currentExt == "mp3") {
+                    com.nasmusicdrop.app.data.audio.Id3TagWriter.applyId3v23Tags(
+                        mp3File = sourceFile,
+                        tagData = tagData
+                    )
+                } else {
+                    com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(
+                        audioFile = sourceFile,
+                        tagData = tagData,
+                        extension = currentExt
+                    )
+                }
 
                 var saveSuccess = false
                 var newRemotePath = item.remotePath
@@ -661,7 +684,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         coverBytes = coverBytes,
                         saveFolderCoverJpg = config.saveFolderCoverJpg,
                         fileNameFormat = config.fileNameFormat,
-                        folderStructure = config.folderStructure
+                        folderStructure = config.folderStructure,
+                        fileExtension = currentExt,
+                        mimeType = currentMime
                     )
                     saveSuccess = res.success
                     newRemotePath = res.localDisplayPath
@@ -678,6 +703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         songTitle = cleanTitle,
                         albumName = cleanAlbum,
                         artworkBytes = coverBytes,
+                        fileExtension = currentExt,
                         onProgress = { _, _ -> }
                     )
                     saveSuccess = res.success
@@ -729,6 +755,231 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                     onResult(false, e.localizedMessage ?: "Error al actualizar la canción")
                 }
+            }
+        }
+    }
+
+    fun reencodeHistoryItem(
+        item: UploadHistoryItem,
+        targetFormat: String,
+        targetBitrateKbps: Int,
+        normalize: Boolean,
+        targetLufs: Double,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val app = getApplication<android.app.Application>()
+            val config = repository.getConfig()
+            val fmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(targetFormat)
+            val safeBitrate = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(fmt, targetBitrateKbps)
+            val isLocal = item.remotePath.startsWith("Music/")
+            val srcExt = item.remotePath.substringAfterLast('.', "mp3").lowercase().ifBlank { "mp3" }
+
+            var sourceFile: java.io.File? = null
+            var encodedFile: java.io.File? = null
+            var taggedFile: java.io.File? = null
+
+            try {
+                if (previewPlayer.currentTrackId.value == item.id) {
+                    previewPlayer.stopPreview()
+                }
+
+                sourceFile = if (isLocal) {
+                    val musicDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC)
+                    val rel = item.remotePath.removePrefix("Music/")
+                    val localFile = java.io.File(musicDir, rel)
+                    if (localFile.exists() && localFile.length() > 0) {
+                        val tempCopy = java.io.File(app.cacheDir, "reenc_src_${System.currentTimeMillis()}.$srcExt")
+                        localFile.copyTo(tempCopy, overwrite = true)
+                        tempCopy
+                    } else null
+                } else {
+                    SmbNasService.clearCachedTrack(config, item.remotePath, app.cacheDir)
+                    SmbNasService.downloadTrackToCache(config, item.remotePath, app.cacheDir)
+                }
+
+                if (sourceFile == null || !sourceFile.exists()) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onResult(false, "No se encontró el archivo original (${item.remotePath})")
+                    }
+                    return@launch
+                }
+
+                val coverBytes = if (item.artworkUrl.isNotBlank()) {
+                    com.nasmusicdrop.app.data.audio.Id3TagWriter.downloadAndResizeArtwork(item.artworkUrl, 600)
+                } else null
+
+                val tagData = com.nasmusicdrop.app.data.audio.Id3TagWriter.TagData(
+                    title = item.title,
+                    artist = item.artist,
+                    album = item.album,
+                    year = item.year,
+                    genre = item.genre,
+                    trackNumber = item.trackNumber.coerceAtLeast(1),
+                    artworkUrl = item.artworkUrl,
+                    artworkBytes = coverBytes,
+                    lyrics = item.lyrics
+                )
+
+                val outExt: String
+                val outMime: String
+                var outBitrate = safeBitrate
+                var outOrigLufs = item.originalLufs
+                var outGainDb = item.appliedGainDb
+
+                when (fmt) {
+                    "FLAC" -> {
+                        val res = com.nasmusicdrop.app.data.audio.FlacEncoder.processAndNormalizeToFlac(
+                            context = app,
+                            inputFile = sourceFile,
+                            normalize = normalize,
+                            targetLufs = targetLufs
+                        )
+                        if (!res.success || res.outputFile == null) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                onResult(false, res.error ?: "Error al recodificar a FLAC")
+                            }
+                            return@launch
+                        }
+                        encodedFile = res.outputFile
+                        outExt = "flac"
+                        outMime = "audio/flac"
+                        outBitrate = res.bitrateKbps
+                        outOrigLufs = res.originalLufs
+                        outGainDb = res.measuredGainDb
+                        taggedFile = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(encodedFile, tagData, outExt)
+                    }
+                    "AAC" -> {
+                        val aacBitrate = if (safeBitrate in listOf(128, 160, 192, 256)) safeBitrate else 192
+                        val res = com.nasmusicdrop.app.data.audio.AacM4aEncoder.processAndNormalizeToM4a(
+                            context = app,
+                            inputFile = sourceFile,
+                            normalize = normalize,
+                            targetLufs = targetLufs,
+                            bitrateKbps = aacBitrate
+                        )
+                        if (!res.success || res.outputFile == null) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                onResult(false, res.error ?: "Error al recodificar a AAC")
+                            }
+                            return@launch
+                        }
+                        encodedFile = res.outputFile
+                        outExt = "m4a"
+                        outMime = "audio/mp4"
+                        outBitrate = res.bitrateKbps
+                        outOrigLufs = res.originalLufs
+                        outGainDb = res.measuredGainDb
+                        taggedFile = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(encodedFile, tagData, outExt)
+                    }
+                    else -> {
+                        val mp3Bitrate = if (safeBitrate in 64..192) safeBitrate else 192
+                        val res = com.nasmusicdrop.app.data.audio.AudioNormalizer.processAndNormalize(
+                            context = app,
+                            inputFile = sourceFile,
+                            normalize = normalize,
+                            targetLufs = targetLufs,
+                            bitrateKbps = mp3Bitrate
+                        ) { _, _ -> }
+                        if (!res.success || res.outputFile == null) {
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                onResult(false, res.error ?: "Error al recodificar a MP3")
+                            }
+                            return@launch
+                        }
+                        encodedFile = res.outputFile
+                        outExt = "mp3"
+                        outMime = "audio/mpeg"
+                        outBitrate = res.bitrateKbps
+                        outOrigLufs = res.originalLufs
+                        outGainDb = res.measuredGainDb
+                        taggedFile = com.nasmusicdrop.app.data.audio.Id3TagWriter.applyId3v23Tags(encodedFile, tagData)
+                    }
+                }
+
+                var saveSuccess = false
+                var newRemotePath = item.remotePath
+                var newFileSize = taggedFile.length()
+                var errorMsg = ""
+
+                if (isLocal) {
+                    val res = com.nasmusicdrop.app.data.local.LocalStorageService.saveTrackToDevice(
+                        context = app,
+                        localFile = taggedFile,
+                        artistName = item.artist,
+                        trackTitle = item.title,
+                        albumName = item.album,
+                        organizeByAlbum = config.organizeByAlbum,
+                        coverBytes = coverBytes,
+                        saveFolderCoverJpg = config.saveFolderCoverJpg,
+                        fileNameFormat = config.fileNameFormat,
+                        folderStructure = config.folderStructure,
+                        fileExtension = outExt,
+                        mimeType = outMime
+                    )
+                    saveSuccess = res.success
+                    newRemotePath = res.localDisplayPath
+                    newFileSize = res.fileSizeBytes
+                    errorMsg = res.errorMessage ?: ""
+                    if (saveSuccess && newRemotePath != item.remotePath) {
+                        com.nasmusicdrop.app.data.local.LocalStorageService.deleteTrackByRemotePath(app, item.remotePath)
+                    }
+                } else {
+                    val res = SmbNasService.uploadTrack(
+                        config = config,
+                        localFile = taggedFile,
+                        artistName = item.artist,
+                        songTitle = item.title,
+                        albumName = item.album,
+                        artworkBytes = coverBytes,
+                        fileExtension = outExt,
+                        onProgress = { _, _ -> }
+                    )
+                    saveSuccess = res.success
+                    newRemotePath = res.remotePath
+                    newFileSize = res.fileSizeBytes
+                    errorMsg = res.error ?: ""
+                    if (saveSuccess && newRemotePath != item.remotePath) {
+                        SmbNasService.deleteTrack(config, item.remotePath)
+                    }
+                    SmbNasService.clearCachedTrack(config, item.remotePath, app.cacheDir)
+                }
+
+                if (saveSuccess) {
+                    val updatedItem = item.copy(
+                        remotePath = newRemotePath,
+                        fileSizeBytes = newFileSize,
+                        audioFormat = fmt,
+                        bitrateKbps = outBitrate,
+                        originalLufs = outOrigLufs,
+                        targetLufs = targetLufs,
+                        appliedGainDb = outGainDb
+                    )
+                    repository.updateHistoryItem(updatedItem)
+                    queueManager.updateCompletedItemByRemotePath(
+                        oldRemotePath = item.remotePath,
+                        newTitle = item.title,
+                        newArtist = item.artist,
+                        newAlbum = item.album,
+                        newThumbnailUrl = item.artworkUrl,
+                        newRemotePath = newRemotePath
+                    )
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onResult(true, "Recodificado a $fmt ($newRemotePath)")
+                    }
+                } else {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        onResult(false, errorMsg.ifBlank { "Error al guardar el archivo recodificado" })
+                    }
+                }
+            } catch (e: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    onResult(false, e.localizedMessage ?: "Error al recodificar la canción")
+                }
+            } finally {
+                try { sourceFile?.delete() } catch (_: Exception) {}
+                try { encodedFile?.delete() } catch (_: Exception) {}
+                try { if (taggedFile != sourceFile && taggedFile != encodedFile) taggedFile?.delete() } catch (_: Exception) {}
             }
         }
     }

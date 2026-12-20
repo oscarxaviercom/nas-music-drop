@@ -74,6 +74,7 @@ fun SettingsScreen(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var showUserGuideDialog by remember { mutableStateOf(false) }
+    var showAudioFormatDialog by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableLongStateOf(viewModel.getCacheSizeBytes()) }
 
     val isNasMode = destinationMode == "NAS"
@@ -647,98 +648,78 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    FilterChip(
-                        selected = audioFormat == "OPUS",
-                        onClick = {
-                            audioFormat = "OPUS"
-                            bitrateKbps = 0
-                            autoSave()
-                        },
-                        label = { Text("Opus (rec.)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = audioFormat == "AAC",
-                        onClick = {
-                            audioFormat = "AAC"
-                            bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat("AAC", bitrateKbps)
-                            autoSave()
-                        },
-                        label = { Text("AAC (.m4a)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = audioFormat == "MP3",
-                        onClick = {
-                            audioFormat = "MP3"
-                            bitrateKbps = 192
-                            autoSave()
-                        },
-                        label = { Text("MP3", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    listOf(
+                        "AAC" to "AAC (.m4a, rec.)",
+                        "FLAC" to "FLAC",
+                        "MP3" to "MP3"
+                    ).forEach { (fmt, label) ->
+                        FilterChip(
+                            selected = audioFormat == fmt,
+                            onClick = {
+                                audioFormat = fmt
+                                bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(fmt, bitrateKbps)
+                                autoSave()
+                            },
+                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        )
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                Text(
-                    text = stringResource(R.string.settings_mp3_quality),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    when (audioFormat) {
-                        "OPUS" -> {
-                            FilterChip(
-                                selected = true,
-                                onClick = { bitrateKbps = 0; autoSave() },
-                                label = { Text("Original / Sin recodificar", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        "AAC" -> {
-                            FilterChip(
-                                selected = bitrateKbps == 0,
-                                onClick = { bitrateKbps = 0; autoSave() },
-                                label = { Text("Original", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = bitrateKbps == 160,
-                                onClick = { bitrateKbps = 160; autoSave() },
-                                label = { Text("160 kbps", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = bitrateKbps == 192,
-                                onClick = { bitrateKbps = 192; autoSave() },
-                                label = { Text("192 kbps", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        else -> {
-                            FilterChip(
-                                selected = true,
-                                onClick = { bitrateKbps = 192; autoSave() },
-                                label = { Text("192 kbps (máx.)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                val currentQualitySummary = when (audioFormat) {
+                    "FLAC" -> "FLAC · Lossless (16-bit PCM)"
+                    "AAC" -> if (bitrateKbps == 0) "AAC (.m4a) · Original" else "AAC (.m4a) · $bitrateKbps kbps"
+                    else -> "MP3 · $bitrateKbps kbps CBR"
                 }
+
+                FilledTonalButton(
+                    onClick = { showAudioFormatDialog = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Recodificar / Calidad: $currentQualitySummary",
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (showAudioFormatDialog) {
+                    AudioFormatConfigDialog(
+                        title = "Formato y recodificación",
+                        initialFormat = audioFormat,
+                        initialBitrateKbps = bitrateKbps,
+                        initialNormalize = normalizeVolume,
+                        initialTargetLufs = targetLufs,
+                        confirmLabel = "Guardar ajuste",
+                        onDismiss = { showAudioFormatDialog = false },
+                        onConfirm = { newFmt, newBitrate, newNorm, newLufs ->
+                            audioFormat = newFmt
+                            bitrateKbps = newBitrate
+                            normalizeVolume = newNorm
+                            targetLufs = newLufs
+                            autoSave()
+                            showAudioFormatDialog = false
+                        }
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = when (audioFormat) {
-                        "OPUS" -> "Copia directa de itag 251 (~128–160 kbps VBR) sin doble compresión."
-                        "AAC" -> "Copia directa de itag 140 (128 kbps) o límite 160–192 kbps."
+                        "AAC" -> "Copia directa de itag 140 (128 kbps) o recodificación AAC 128–256 kbps con carátula y etiquetas en .m4a."
+                        "FLAC" -> "Codificación Lossless 16-bit (.flac) con carátula y etiquetas Vorbis."
                         else -> "Formato heredado con normalización EBU R128 y etiquetas ID3v2.3 (máx. 192 kbps)."
                     },
                     style = MaterialTheme.typography.bodySmall,

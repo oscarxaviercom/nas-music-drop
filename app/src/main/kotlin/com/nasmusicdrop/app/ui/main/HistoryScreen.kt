@@ -46,6 +46,7 @@ fun HistoryScreen(
     var selectedItemForLyrics by remember { mutableStateOf<UploadHistoryItem?>(null) }
     var selectedItemForEdit by remember { mutableStateOf<UploadHistoryItem?>(null) }
     var selectedItemForVersions by remember { mutableStateOf<UploadHistoryItem?>(null) }
+    var selectedItemForReencode by remember { mutableStateOf<UploadHistoryItem?>(null) }
     var updatingItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showClearConfirmDialog by remember { mutableStateOf(false) }
 
@@ -285,11 +286,42 @@ fun HistoryScreen(
                 selectedItemForDetails = null
                 selectedItemForEdit = item
             },
+            onReencode = {
+                selectedItemForDetails = null
+                selectedItemForReencode = item
+            },
             onDelete = {
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.deleteHistoryItem(item.id)
                 selectedItemForDetails = null
                 onShowMessage(context.getString(R.string.history_deleted_msg))
+            }
+        )
+    }
+
+    selectedItemForReencode?.let { item ->
+        val config by viewModel.nasConfig.collectAsState()
+        AudioFormatConfigDialog(
+            title = "Recodificar canción",
+            initialFormat = item.audioFormat,
+            initialBitrateKbps = item.bitrateKbps,
+            initialNormalize = config.normalizeVolume,
+            initialTargetLufs = item.targetLufs,
+            confirmLabel = "Recodificar",
+            onDismiss = { selectedItemForReencode = null },
+            onConfirm = { newFmt, newBitrate, norm, lufs ->
+                selectedItemForReencode = null
+                updatingItemIds = updatingItemIds + item.id
+                viewModel.reencodeHistoryItem(
+                    item = item,
+                    targetFormat = newFmt,
+                    targetBitrateKbps = newBitrate,
+                    normalize = norm,
+                    targetLufs = lufs
+                ) { _, msg ->
+                    updatingItemIds = updatingItemIds - item.id
+                    onShowMessage(msg)
+                }
             }
         )
     }
@@ -484,6 +516,7 @@ fun SongDetailsDialog(
     onRequeue: () -> Unit,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
+    onReencode: () -> Unit,
     onDelete: () -> Unit
 ) {
     val datePattern = stringResource(R.string.history_date_pattern)
@@ -633,6 +666,16 @@ fun SongDetailsDialog(
                     Text(stringResource(R.string.metadata_dialog_title))
                 }
 
+                OutlinedButton(
+                    onClick = onReencode,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Recodificar / Cambiar formato")
+                }
+
                 // Botón para ver la letra si está disponible
                 if (!item.lyrics.isNullOrBlank()) {
                     Button(
@@ -675,8 +718,8 @@ fun SongDetailsDialog(
                         DetailRow(
                             label = stringResource(R.string.history_label_format),
                             value = when (item.audioFormat.uppercase()) {
-                                "OPUS" -> "OPUS ${item.bitrateKbps} kbps (Original)"
                                 "AAC" -> "AAC ${item.bitrateKbps} kbps (.m4a)"
+                                "FLAC" -> "FLAC Lossless (${item.bitrateKbps} kbps)"
                                 else -> "MP3 ${item.bitrateKbps} kbps CBR (LAME)"
                             }
                         )

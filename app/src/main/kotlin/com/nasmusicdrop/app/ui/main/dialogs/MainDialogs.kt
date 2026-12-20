@@ -1284,3 +1284,193 @@ fun LyricsEditorDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AudioFormatConfigDialog(
+    title: String = "Formato y recodificación",
+    initialFormat: String,
+    initialBitrateKbps: Int,
+    initialNormalize: Boolean = true,
+    initialTargetLufs: Double = -14.0,
+    showNormalizationOptions: Boolean = true,
+    isProcessing: Boolean = false,
+    confirmLabel: String = "Aplicar",
+    onDismiss: () -> Unit,
+    onConfirm: (format: String, bitrateKbps: Int, normalize: Boolean, targetLufs: Double) -> Unit
+) {
+    var selectedFormat by remember {
+        mutableStateOf(com.nasmusicdrop.app.data.model.sanitizeAudioFormat(initialFormat))
+    }
+    var selectedBitrate by remember {
+        mutableIntStateOf(
+            com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(selectedFormat, initialBitrateKbps)
+        )
+    }
+    var normalize by remember { mutableStateOf(initialNormalize) }
+    var targetLufs by remember { mutableDoubleStateOf(initialTargetLufs) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isProcessing) onDismiss() },
+        icon = {
+            Icon(Icons.Default.AudioFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        },
+        title = {
+            Text(title, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Formato de salida",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "AAC" to "AAC (.m4a)",
+                        "FLAC" to "FLAC",
+                        "MP3" to "MP3"
+                    ).forEach { (fmt, label) ->
+                        FilterChip(
+                            selected = selectedFormat == fmt,
+                            enabled = !isProcessing,
+                            onClick = {
+                                selectedFormat = fmt
+                                selectedBitrate = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(fmt, selectedBitrate)
+                            },
+                            label = { Text(label, maxLines = 1) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Text(
+                    text = "Bitrate / Calidad",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    when (selectedFormat) {
+                        "FLAC" -> {
+                            FilterChip(
+                                selected = true,
+                                enabled = !isProcessing,
+                                onClick = { selectedBitrate = 0 },
+                                label = { Text("Lossless (16-bit PCM)") }
+                            )
+                        }
+                        "AAC" -> {
+                            listOf(
+                                0 to "Original",
+                                128 to "128 kbps",
+                                160 to "160 kbps",
+                                192 to "192 kbps",
+                                256 to "256 kbps"
+                            ).forEach { (kbps, label) ->
+                                FilterChip(
+                                    selected = selectedBitrate == kbps,
+                                    enabled = !isProcessing,
+                                    onClick = { selectedBitrate = kbps },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+                        else -> {
+                            listOf(128, 160, 192).forEach { kbps ->
+                                FilterChip(
+                                    selected = selectedBitrate == kbps,
+                                    enabled = !isProcessing,
+                                    onClick = { selectedBitrate = kbps },
+                                    label = { Text("$kbps kbps", maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = when (selectedFormat) {
+                        "AAC" -> if (selectedBitrate == 0) "Copia directa de itag 140 (128 kbps) sin recodificar." else "Codificación AAC-LC nativa a $selectedBitrate kbps (.m4a) con normalización."
+                        "FLAC" -> "Audio sin pérdida (.flac 16-bit) compatible con carátula y etiquetas Vorbis."
+                        else -> "MP3 CBR a $selectedBitrate kbps (LAME) con normalización EBU R128 y tags ID3v2.3."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (showNormalizationOptions && !(selectedFormat == "AAC" && selectedBitrate == 0)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Normalizar volumen (EBU R128)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = normalize,
+                            enabled = !isProcessing,
+                            onCheckedChange = { normalize = it }
+                        )
+                    }
+                    if (normalize) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(-16.0 to "-16 LUFS", -14.0 to "-14 LUFS", -11.0 to "-11 LUFS").forEach { (lufs, label) ->
+                                FilterChip(
+                                    selected = targetLufs == lufs,
+                                    enabled = !isProcessing,
+                                    onClick = { targetLufs = lufs },
+                                    label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isProcessing,
+                onClick = { onConfirm(selectedFormat, selectedBitrate, normalize, targetLufs) }
+            ) {
+                if (isProcessing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Procesando...")
+                } else {
+                    Text(confirmLabel)
+                }
+            }
+        },
+        dismissButton = {
+            OutlinedButton(enabled = !isProcessing, onClick = onDismiss) {
+                Text(stringResource(R.string.common_cancel))
+            }
+        }
+    )
+}

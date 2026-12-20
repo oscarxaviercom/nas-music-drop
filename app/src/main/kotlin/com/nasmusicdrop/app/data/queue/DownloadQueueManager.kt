@@ -659,14 +659,10 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                         val endSec = currentItemForTime?.endTimeSeconds ?: 0L
                         val hasTrim = startSec > 0L || endSec > 0L
                         val rawMime = downloadRes.mimeType.lowercase()
-                        val isRawOpus = rawMime.contains("opus") || rawMime.contains("webm")
                         val isRawAac = rawMime.contains("mp4") || rawMime.contains("m4a") || rawMime.contains("aac")
                         val requestedFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(config.audioFormat)
                         val requestedBitrate = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(requestedFormat, config.bitrateKbps)
-                        val canStreamCopy = !hasTrim && requestedBitrate == 0 && (
-                            (requestedFormat == "OPUS" && isRawOpus) ||
-                            (requestedFormat == "AAC" && isRawAac)
-                        )
+                        val canStreamCopy = !hasTrim && requestedBitrate == 0 && requestedFormat == "AAC" && isRawAac
 
                         val finalFileToStore: File
                         val outputExtension: String
@@ -708,20 +704,20 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                         )
 
                         if (canStreamCopy) {
-                            // Copia directa sin recodificar (sin doble compresión) para Opus/AAC originales de YouTube + tags/carátula con JAudioTagger.
-                            outputExtension = if (requestedFormat == "OPUS") "opus" else "m4a"
-                            outputMimeType = if (requestedFormat == "OPUS") "audio/ogg" else "audio/mp4"
-                            outputFormatLabel = requestedFormat
-                            outputBitrateKbps = downloadRes.bitrateKbps.takeIf { it > 0 } ?: if (requestedFormat == "OPUS") 160 else 128
+                            // Copia directa sin recodificar para AAC original de YouTube (itag 140) + tags/carátula con JAudioTagger.
+                            outputExtension = "m4a"
+                            outputMimeType = "audio/mp4"
+                            outputFormatLabel = "AAC"
+                            outputBitrateKbps = downloadRes.bitrateKbps.takeIf { it > 0 } ?: 128
                             outputOrigLufs = -14.0
                             outputTargetLufs = config.targetLufs
                             outputGainDb = 0.0
-                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 88, "Copia directa $requestedFormat (${outputBitrateKbps}k) y etiquetado...")
-                            tagOut = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(rawFileForPost, tagDataToWrite, outputExtension)
+                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 88, "Copia directa AAC (${outputBitrateKbps}k) y etiquetado...")
+                            tagOut = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(rawFileForPost, tagDataToWrite, "m4a")
                             finalFileToStore = tagOut
                         } else if (requestedFormat == "AAC") {
                             // Ruta nativa Android MediaCodec -> MediaMuxer (.m4a): transcodifica desde Opus o recorta/normaliza AAC sin pasar por MP3.
-                            val aacBitrate = if (requestedBitrate == 160) 160 else 192
+                            val aacBitrate = if (requestedBitrate in listOf(128, 160, 192, 256)) requestedBitrate else 192
                             updateItemStatus(itemId, QueueStatus.NORMALIZING, 75, "Normalizando y codificando a AAC ${aacBitrate}k (.m4a)...")
                             val aacRes = com.nasmusicdrop.app.data.audio.AacM4aEncoder.processAndNormalizeToM4a(
                                 context = appContext,
@@ -749,6 +745,33 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                             outputOrigLufs = aacRes.originalLufs
                             outputTargetLufs = aacRes.targetLufs
                             outputGainDb = aacRes.measuredGainDb
+                        } else if (requestedFormat == "FLAC") {
+                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 75, "Normalizando y codificando a FLAC Lossless...")
+                            val flacRes = com.nasmusicdrop.app.data.audio.FlacEncoder.processAndNormalizeToFlac(
+                                context = appContext,
+                                inputFile = rawFileForPost,
+                                startTimeSeconds = startSec,
+                                endTimeSeconds = endSec,
+                                normalize = config.normalizeVolume,
+                                targetLufs = config.targetLufs
+                            ) { pct, msg ->
+                                updateItemProgress(itemId, pct, msg)
+                            }
+                            if (!flacRes.success || flacRes.outputFile == null) {
+                                markItemFailed(itemId, flacRes.error ?: appContext.getString(com.nasmusicdrop.app.R.string.queue_norm_error))
+                                return@launch
+                            }
+                            normOut = flacRes.outputFile
+                            updateItemStatus(itemId, QueueStatus.UPLOADING, 90, appContext.getString(com.nasmusicdrop.app.R.string.queue_tagging))
+                            tagOut = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(normOut, tagDataToWrite, "flac")
+                            finalFileToStore = tagOut
+                            outputExtension = "flac"
+                            outputMimeType = "audio/flac"
+                            outputFormatLabel = "FLAC"
+                            outputBitrateKbps = flacRes.bitrateKbps
+                            outputOrigLufs = flacRes.originalLufs
+                            outputTargetLufs = flacRes.targetLufs
+                            outputGainDb = flacRes.measuredGainDb
                         } else {
                             val mp3Bitrate = if (requestedBitrate in 64..192) requestedBitrate else 192
                             val statusNormMsg = when {

@@ -85,15 +85,18 @@ object LocalStorageService {
         try {
             val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
 
+            val audioExts = listOf("opus", "m4a", "aac", "flac", "mp3")
             val candidateArtistDirs = linkedSetOf<File>()
             for (artist in artistVariants) {
                 val safeArtist = sanitizeFilename(artist)
-                val targetFilename = "$safeArtist - $safeTitle.mp3"
                 val subPath = getRelativeDirectory(artist, albumName, organizeByAlbum, folderStructure)
                     .removePrefix("Music/").removePrefix("Music").trimStart('/')
-                val directFile = if (subPath.isEmpty()) File(musicDir, targetFilename) else File(musicDir, "$subPath/$targetFilename")
-                if (directFile.exists() && directFile.length() > 0) {
-                    return@withContext if (subPath.isEmpty()) "Music/$targetFilename" else "Music/$subPath/$targetFilename"
+                for (ext in audioExts) {
+                    val targetFilename = "$safeArtist - $safeTitle.$ext"
+                    val directFile = if (subPath.isEmpty()) File(musicDir, targetFilename) else File(musicDir, "$subPath/$targetFilename")
+                    if (directFile.exists() && directFile.length() > 0) {
+                        return@withContext if (subPath.isEmpty()) "Music/$targetFilename" else "Music/$subPath/$targetFilename"
+                    }
                 }
                 candidateArtistDirs.add(File(musicDir, safeArtist))
             }
@@ -139,13 +142,14 @@ object LocalStorageService {
 
             // 2. Comprobar mediante MediaStore
             val primarySafeArtist = sanitizeFilename(artistVariants.firstOrNull() ?: artistName)
-            val targetFilename = "$primarySafeArtist - $safeTitle.mp3"
+            val targetFilenames = audioExts.map { ext -> "$primarySafeArtist - $safeTitle.$ext" }
             val projection = arrayOf(
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.DISPLAY_NAME
             )
-            val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} = ?"
-            val selectionArgs = arrayOf(targetFilename)
+            val placeholders = targetFilenames.joinToString(",") { "?" }
+            val selection = "${MediaStore.Audio.Media.DISPLAY_NAME} IN ($placeholders)"
+            val selectionArgs = targetFilenames.toTypedArray()
 
             context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -155,7 +159,9 @@ object LocalStorageService {
                 null
             )?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    return@withContext "$relativeDir/$targetFilename"
+                    val nameIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DISPLAY_NAME)
+                    val matchedName = if (nameIdx >= 0) cursor.getString(nameIdx) else targetFilenames.first()
+                    return@withContext "$relativeDir/$matchedName"
                 }
             }
         } catch (_: Exception) {}
