@@ -124,7 +124,7 @@
     <string name="guide_s3_title">3. Historique et mini-lecteur</string>
     <string name="guide_s3_body">• Dans « Historique », recherchez et écoutez vos morceaux enregistrés (en local ou depuis votre NAS).\n• Touchez un morceau pour voir « Détails » : pochette, paroles intégrées, vérification LUFS, taille et chemin complet (touchez le chemin pour le copier).\n• Le mini-lecteur en bas permet de passer (⏮ / ⏭) d\'un titre à l\'autre avec lecture continue et de revenir à la liste en touchant le titre.</string>
     <string name="guide_s4_title">4. Qualité audio et organisation</string>
-    <string name="guide_s4_body">• Tout est normalisé sans écrêtage (limiteur true-peak) au niveau LUFS choisi :\n  - -16 (Doux) : dynamique plus naturelle (classique, acoustique, Hi‑Fi).\n  - -14 (Standard) : standard Spotify/YouTube ; équilibre idéal.\n  - -11 (Puissant) : plus de volume et d\'impact (voiture ou enceintes Bluetooth).\n• Encodage MP3 192k ou 320k avec tags ID3v2.3, pochette 600×600 et paroles intégrées.\n• Si vous coupez la fin d\'un morceau, un fondu sortant doux de 250 ms est appliqué automatiquement.\n• Dans « Paramètres », choisissez votre NAS (bascule auto Local/Distant) ou le dossier Music/ du téléphone, sans dossiers, par Artiste ou Artiste/Album.</string>
+    <string name="guide_s4_body">• Tout est normalisé sans écrêtage (limiteur true-peak) au niveau LUFS choisi :\n  - -16 (Doux) : dynamique plus naturelle (classique, acoustique, Hi‑Fi).\n  - -14 (Standard) : standard Spotify/YouTube ; équilibre idéal.\n  - -11 (Puissant) : plus de volume et d\'impact (voiture ou enceintes Bluetooth).\n• Opus (recommandé, copie directe sans réencodage), AAC (.m4a) ou MP3 jusqu\'à 192k avec tags ID3v2.3, pochette 600×600 et paroles intégrées.\n• Si vous coupez la fin d\'un morceau, un fondu sortant doux de 250 ms est appliqué automatiquement.\n• Dans « Paramètres », choisissez votre NAS (bascule auto Local/Distant) ou le dossier Music/ du téléphone, sans dossiers, par Artiste ou Artiste/Album.</string>
     <string name="guide_s5_title">5. Connexion au NAS (Local, VPN ou port SMB)</string>
     <string name="guide_s5_body">• IP locale (port 445) : pour des envois rapides sur votre Wi‑Fi domestique.\n• IP distante / Tailscale + Port (445 par défaut) : compatible Tailscale, autre VPN (WireGuard/ZeroTier) ou IP/domaine DDNS externe avec redirection de port sur votre routeur (format host:port accepté).\n• Par sécurité, hors de chez vous, utilisez de préférence un VPN (Tailscale/WireGuard) plutôt que d\'exposer SMB directement sur internet.</string>
     <string name="guide_s6_title">6. Raccourcis, Presse-papiers et Édition</string>
@@ -152,6 +152,7 @@
     <string name="recog_no_match">Aucune correspondance</string>
     <string name="recog_error">Impossible d\'écouter</string>
     <string name="recog_move_closer">Approchez le téléphone de la source sonore…</string>
+    <string name="recog_noisy_retry">Écoute renforcée en environnement bruyant…</string>
     <string name="recog_analyzing">Analyse de l\'empreinte acoustique…</string>
     <string name="recog_no_match_msg">Aucun morceau identifié. Approchez le téléphone du haut-parleur ou réduisez le bruit ambiant.</string>
     <string name="common_download">Télécharger</string>

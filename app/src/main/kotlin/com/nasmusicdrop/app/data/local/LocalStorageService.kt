@@ -174,11 +174,14 @@ object LocalStorageService {
         saveFolderCoverJpg: Boolean = false,
         fileNameFormat: String = "ARTIST_TITLE",
         folderStructure: String = if (organizeByAlbum) "ARTIST_ALBUM" else "ARTIST",
+        fileExtension: String = "mp3",
+        mimeType: String = "audio/mpeg",
         onProgress: (percent: Int, statusText: String) -> Unit = { _, _ -> }
     ): LocalSaveResult = withContext(Dispatchers.IO) {
         val safeArtist = sanitizeFilename(artistName)
         val safeTitle = sanitizeFilename(trackTitle)
-        val targetFilename = if (fileNameFormat == "TITLE_ONLY") "$safeTitle.mp3" else "$safeArtist - $safeTitle.mp3"
+        val cleanExt = fileExtension.trim().trimStart('.').ifBlank { "mp3" }
+        val targetFilename = if (fileNameFormat == "TITLE_ONLY") "$safeTitle.$cleanExt" else "$safeArtist - $safeTitle.$cleanExt"
         val relativeDir = getRelativeDirectory(artistName, albumName, organizeByAlbum, folderStructure)
         val displayPath = "$relativeDir/$targetFilename"
 
@@ -202,7 +205,7 @@ object LocalStorageService {
                     if (albumName.isNotBlank()) {
                         put(MediaStore.Audio.Media.ALBUM, albumName)
                     }
-                    put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
+                    put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
                     put(MediaStore.Audio.Media.RELATIVE_PATH, "$relativeDir/")
                     put(MediaStore.Audio.Media.IS_PENDING, 1)
                 }

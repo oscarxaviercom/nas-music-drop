@@ -365,6 +365,7 @@ object SmbNasService {
         songTitle: String,
         albumName: String? = null,
         artworkBytes: ByteArray? = null,
+        fileExtension: String = "mp3",
         onProgress: (percent: Int, statusText: String) -> Unit
     ): UploadResult = withContext(Dispatchers.IO) {
         val ipsToTry = getIpsToTry(config)
@@ -416,8 +417,9 @@ object SmbNasService {
                             if (safeBasePath.isEmpty()) resolvedArtistFolder else "$safeBasePath\\$resolvedArtistFolder"
                         }
                     }
-                    val mp3FileName = if (config.fileNameFormat == "TITLE_ONLY") "$safeTitle.mp3" else "$safeArtist - $safeTitle.mp3"
-                    val targetRemotePath = if (targetDir.isEmpty()) mp3FileName else "$targetDir\\$mp3FileName"
+                    val cleanExt = fileExtension.trim().trimStart('.').ifBlank { "mp3" }
+                    val outFileName = if (config.fileNameFormat == "TITLE_ONLY") "$safeTitle.$cleanExt" else "$safeArtist - $safeTitle.$cleanExt"
+                    val targetRemotePath = if (targetDir.isEmpty()) outFileName else "$targetDir\\$outFileName"
 
                     // Asegurar que las carpetas existen
                     if (safeBasePath.isNotEmpty()) {

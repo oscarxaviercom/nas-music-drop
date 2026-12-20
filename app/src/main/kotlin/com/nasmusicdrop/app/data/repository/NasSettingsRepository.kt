@@ -55,7 +55,10 @@ class NasSettingsRepository private constructor(context: Context) {
             putString("base_audio_path", config.baseAudioPath)
             putBoolean("normalize_volume", config.normalizeVolume)
             putFloat("target_lufs", config.targetLufs.toFloat())
-            putInt("bitrate_kbps", config.bitrateKbps)
+            val safeFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(config.audioFormat)
+            val safeBitrate = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(safeFormat, config.bitrateKbps)
+            putString("audio_format", safeFormat)
+            putInt("bitrate_kbps", safeBitrate)
             putBoolean("auto_select_best_ip", config.autoSelectBestIp)
             putBoolean("check_duplicates", config.checkDuplicates)
             putBoolean("save_folder_cover_jpg", config.saveFolderCoverJpg)
@@ -159,7 +162,11 @@ class NasSettingsRepository private constructor(context: Context) {
             baseAudioPath = prefs.getString("base_audio_path", "Audio") ?: "Audio",
             normalizeVolume = prefs.getBoolean("normalize_volume", true),
             targetLufs = prefs.getFloat("target_lufs", -14.0f).toDouble(),
-            bitrateKbps = prefs.getInt("bitrate_kbps", 192),
+            audioFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(prefs.getString("audio_format", "OPUS")),
+            bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(
+                prefs.getString("audio_format", "OPUS") ?: "OPUS",
+                prefs.getInt("bitrate_kbps", 0)
+            ),
             autoSelectBestIp = prefs.getBoolean("auto_select_best_ip", true),
             checkDuplicates = prefs.getBoolean("check_duplicates", true),
             saveFolderCoverJpg = prefs.getBoolean("save_folder_cover_jpg", false),
@@ -239,6 +246,7 @@ class NasSettingsRepository private constructor(context: Context) {
                 put("hasLyrics", item.hasLyrics)
                 put("coverResolution", item.coverResolution)
                 put("lyrics", item.lyrics ?: "")
+                put("audioFormat", item.audioFormat)
             }
             arr.put(obj)
         }
@@ -273,7 +281,8 @@ class NasSettingsRepository private constructor(context: Context) {
                         appliedGainDb = obj.optDouble("appliedGainDb", 0.0),
                         hasLyrics = obj.optBoolean("hasLyrics", false),
                         coverResolution = obj.optString("coverResolution", "600x600 px (JPEG)"),
-                        lyrics = obj.optString("lyrics").takeIf { it.isNotBlank() }
+                        lyrics = obj.optString("lyrics").takeIf { it.isNotBlank() },
+                        audioFormat = obj.optString("audioFormat", "MP3")
                     )
                 )
             }

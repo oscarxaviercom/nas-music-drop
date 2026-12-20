@@ -13,8 +13,8 @@ android {
     applicationId = "com.nasmusicdrop.app"
     minSdk = 26
     targetSdk = 35
-    versionCode = 52
-    versionName = "2.4.8"
+    versionCode = 53
+    versionName = "2.4.9"
   }
 
   signingConfigs {
@@ -107,6 +107,9 @@ dependencies {
 
   // NewPipeExtractor para resolución robusta de YouTube
   implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
+
+  // JAudioTagger (fork Android) para incrustar metadatos y carátula en .m4a y .ogg/.opus
+  implementation("com.github.AdrienPoupa:jaudiotagger:2.2.3")
 
   testImplementation("junit:junit:4.13.2")
 }

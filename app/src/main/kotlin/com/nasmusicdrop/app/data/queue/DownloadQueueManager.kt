@@ -607,7 +607,11 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                         updateItemProgress(itemId, pct, msg)
                     }
                 } else {
-                    YouTubeExtractor.downloadAudioStream(appContext, item.videoId) { pct, msg ->
+                    YouTubeExtractor.downloadAudioStream(
+                        appContext,
+                        item.videoId,
+                        preferredFormat = config.audioFormat
+                    ) { pct, msg ->
                         updateItemProgress(itemId, pct, msg)
                     }
                 }
@@ -649,46 +653,31 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                     var normOut: File? = null
                     var tagOut: File? = null
                     try {
-                        // 3. Normalización EBU R128 (-14.0 LUFS) y codificación MP3 nativa
                         val currentItemForTime = _queueList.value.firstOrNull { it.id == itemId }
                         val startSec = currentItemForTime?.startTimeSeconds ?: 0L
                         val endSec = currentItemForTime?.endTimeSeconds ?: 0L
+                        val hasTrim = startSec > 0L || endSec > 0L
+                        val rawMime = downloadRes.mimeType.lowercase()
+                        val isRawOpus = rawMime.contains("opus") || rawMime.contains("webm")
+                        val isRawAac = rawMime.contains("mp4") || rawMime.contains("m4a") || rawMime.contains("aac")
+                        val requestedFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(config.audioFormat)
+                        val requestedBitrate = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(requestedFormat, config.bitrateKbps)
+                        val canStreamCopy = !hasTrim && requestedBitrate == 0 && (
+                            (requestedFormat == "OPUS" && isRawOpus) ||
+                            (requestedFormat == "AAC" && isRawAac)
+                        )
 
-                        val statusNormMsg = when {
-                            startSec > 0 && endSec > 0 ->
-                                "Recortando (${YouTubeExtractor.formatTimestamp(startSec)} - ${YouTubeExtractor.formatTimestamp(endSec)}) y normalizando..."
-                            startSec > 0 ->
-                                "Recortando desde ${YouTubeExtractor.formatTimestamp(startSec)} y normalizando EBU R128 (-14 LUFS)..."
-                            endSec > 0 ->
-                                "Recortando hasta ${YouTubeExtractor.formatTimestamp(endSec)} y normalizando..."
-                            else ->
-                                "Normalizando volumen EBU R128 (-14 LUFS) a MP3 ${config.bitrateKbps}k..."
-                        }
-                        updateItemStatus(itemId, QueueStatus.NORMALIZING, 75, statusNormMsg)
+                        val finalFileToStore: File
+                        val outputExtension: String
+                        val outputMimeType: String
+                        val outputFormatLabel: String
+                        val outputBitrateKbps: Int
+                        val outputOrigLufs: Double
+                        val outputTargetLufs: Double
+                        val outputGainDb: Double
 
-                        val normRes = AudioNormalizer.processAndNormalize(
-                            appContext,
-                            rawFileForPost,
-                            startTimeSeconds = startSec,
-                            endTimeSeconds = endSec,
-                            normalize = config.normalizeVolume,
-                            targetLufs = config.targetLufs,
-                            bitrateKbps = config.bitrateKbps
-                        ) { pct, msg ->
-                            updateItemProgress(itemId, pct, msg)
-                        }
-
-                        if (!normRes.success || normRes.outputFile == null) {
-                            markItemFailed(itemId, normRes.error ?: appContext.getString(com.nasmusicdrop.app.R.string.queue_norm_error))
-                            return@launch
-                        }
-
-                        normOut = normRes.outputFile
-
-                        // 4. Incrustar etiquetas ID3v2.3 y carátula estándar JPEG 600x600
-                        updateItemStatus(itemId, QueueStatus.UPLOADING, 90, appContext.getString(com.nasmusicdrop.app.R.string.queue_tagging))
+                        // Recoger metadatos finales y carátula
                         val currentQueueItem = _queueList.value.firstOrNull { it.id == itemId }
-
                         val finalTitleToUse = currentQueueItem?.title?.ifBlank { finalTitle } ?: finalTitle
                         val finalArtistToUse = currentQueueItem?.artist?.ifBlank { finalArtist } ?: finalArtist
                         val finalAlbumToUse = currentQueueItem?.album?.ifBlank { finalTitleToUse } ?: finalTitleToUse
@@ -699,30 +688,128 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                         } else {
                             currentQueueItem?.lyrics ?: lyricsRes.lyrics
                         }
-
                         val coverBytes = if (artUrlToUse == thumbUrl && preloadedCoverBytes != null) {
                             preloadedCoverBytes
                         } else if (artUrlToUse.isNotBlank()) {
                             Id3TagWriter.downloadAndResizeArtwork(artUrlToUse, 600)
                         } else null
 
-                        tagOut = Id3TagWriter.applyId3v23Tags(
-                            normOut,
-                            Id3TagWriter.TagData(
-                                title = finalTitleToUse,
-                                artist = finalArtistToUse,
-                                album = finalAlbumToUse,
-                                year = currentCandidate?.year ?: "",
-                                trackNumber = currentCandidate?.trackNumber ?: 1,
-                                genre = currentCandidate?.genre ?: "",
-                                artworkUrl = artUrlToUse,
-                                artworkBytes = coverBytes,
-                                lyrics = lyricsToUse
-                            )
+                        val tagDataToWrite = Id3TagWriter.TagData(
+                            title = finalTitleToUse,
+                            artist = finalArtistToUse,
+                            album = finalAlbumToUse,
+                            year = currentCandidate?.year ?: "",
+                            trackNumber = currentCandidate?.trackNumber ?: 1,
+                            genre = currentCandidate?.genre ?: "",
+                            artworkUrl = artUrlToUse,
+                            artworkBytes = coverBytes,
+                            lyrics = lyricsToUse
                         )
 
+                        if (canStreamCopy) {
+                            // Copia directa sin recodificar (sin doble compresión) para Opus/AAC originales de YouTube + tags/carátula con JAudioTagger.
+                            outputExtension = if (requestedFormat == "OPUS") "opus" else "m4a"
+                            outputMimeType = if (requestedFormat == "OPUS") "audio/ogg" else "audio/mp4"
+                            outputFormatLabel = requestedFormat
+                            outputBitrateKbps = downloadRes.bitrateKbps.takeIf { it > 0 } ?: if (requestedFormat == "OPUS") 160 else 128
+                            outputOrigLufs = -14.0
+                            outputTargetLufs = config.targetLufs
+                            outputGainDb = 0.0
+                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 88, "Copia directa $requestedFormat (${outputBitrateKbps}k) y etiquetado...")
+                            tagOut = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(rawFileForPost, tagDataToWrite, outputExtension)
+                            finalFileToStore = tagOut
+                        } else if (requestedFormat == "AAC") {
+                            // Ruta nativa Android MediaCodec -> MediaMuxer (.m4a): transcodifica desde Opus o recorta/normaliza AAC sin pasar por MP3.
+                            val aacBitrate = if (requestedBitrate == 160) 160 else 192
+                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 75, "Normalizando y codificando a AAC ${aacBitrate}k (.m4a)...")
+                            val aacRes = com.nasmusicdrop.app.data.audio.AacM4aEncoder.processAndNormalizeToM4a(
+                                context = appContext,
+                                inputFile = rawFileForPost,
+                                startTimeSeconds = startSec,
+                                endTimeSeconds = endSec,
+                                normalize = config.normalizeVolume,
+                                targetLufs = config.targetLufs,
+                                bitrateKbps = aacBitrate
+                            ) { pct, msg ->
+                                updateItemProgress(itemId, pct, msg)
+                            }
+                            if (!aacRes.success || aacRes.outputFile == null) {
+                                markItemFailed(itemId, aacRes.error ?: appContext.getString(com.nasmusicdrop.app.R.string.queue_norm_error))
+                                return@launch
+                            }
+                            normOut = aacRes.outputFile
+                            updateItemStatus(itemId, QueueStatus.UPLOADING, 90, appContext.getString(com.nasmusicdrop.app.R.string.queue_tagging))
+                            tagOut = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(normOut, tagDataToWrite, "m4a")
+                            finalFileToStore = tagOut
+                            outputExtension = "m4a"
+                            outputMimeType = "audio/mp4"
+                            outputFormatLabel = "AAC"
+                            outputBitrateKbps = aacRes.bitrateKbps
+                            outputOrigLufs = aacRes.originalLufs
+                            outputTargetLufs = aacRes.targetLufs
+                            outputGainDb = aacRes.measuredGainDb
+                        } else {
+                            val mp3Bitrate = if (requestedBitrate in 64..192) requestedBitrate else 192
+                            val statusNormMsg = when {
+                                startSec > 0 && endSec > 0 ->
+                                    "Recortando (${YouTubeExtractor.formatTimestamp(startSec)} - ${YouTubeExtractor.formatTimestamp(endSec)}) y normalizando..."
+                                startSec > 0 ->
+                                    "Recortando desde ${YouTubeExtractor.formatTimestamp(startSec)} y normalizando EBU R128 (-14 LUFS)..."
+                                endSec > 0 ->
+                                    "Recortando hasta ${YouTubeExtractor.formatTimestamp(endSec)} y normalizando..."
+                                else ->
+                                    "Normalizando volumen EBU R128 (-14 LUFS) a MP3 ${mp3Bitrate}k..."
+                            }
+                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 75, statusNormMsg)
+
+                            val normRes = AudioNormalizer.processAndNormalize(
+                                appContext,
+                                rawFileForPost,
+                                startTimeSeconds = startSec,
+                                endTimeSeconds = endSec,
+                                normalize = config.normalizeVolume,
+                                targetLufs = config.targetLufs,
+                                bitrateKbps = mp3Bitrate
+                            ) { pct, msg ->
+                                updateItemProgress(itemId, pct, msg)
+                            }
+
+                            if (!normRes.success || normRes.outputFile == null) {
+                                markItemFailed(itemId, normRes.error ?: appContext.getString(com.nasmusicdrop.app.R.string.queue_norm_error))
+                                return@launch
+                            }
+
+                            normOut = normRes.outputFile
+
+                            // Incrustar etiquetas ID3v2.3 y carátula estándar JPEG 600x600
+                            updateItemStatus(itemId, QueueStatus.UPLOADING, 90, appContext.getString(com.nasmusicdrop.app.R.string.queue_tagging))
+
+                            tagOut = Id3TagWriter.applyId3v23Tags(
+                                normOut,
+                                Id3TagWriter.TagData(
+                                    title = finalTitleToUse,
+                                    artist = finalArtistToUse,
+                                    album = finalAlbumToUse,
+                                    year = currentCandidate?.year ?: "",
+                                    trackNumber = currentCandidate?.trackNumber ?: 1,
+                                    genre = currentCandidate?.genre ?: "",
+                                    artworkUrl = artUrlToUse,
+                                    artworkBytes = coverBytes,
+                                    lyrics = lyricsToUse
+                                )
+                            )
+
+                            finalFileToStore = tagOut ?: normOut
+                            outputExtension = "mp3"
+                            outputMimeType = "audio/mpeg"
+                            outputFormatLabel = "MP3"
+                            outputBitrateKbps = normRes.bitrateKbps
+                            outputOrigLufs = normRes.originalLufs
+                            outputTargetLufs = normRes.targetLufs
+                            outputGainDb = normRes.measuredGainDb
+                        }
+
                         // 5. Guardar en destino: Almacenamiento Local o SMB NAS
-                        val finalFileToStore = tagOut ?: normOut
                         val saveSuccess: Boolean
                         val finalStoragePath: String
                         val finalStorageSizeBytes: Long
@@ -740,7 +827,9 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                                 coverBytes = coverBytes,
                                 saveFolderCoverJpg = config.saveFolderCoverJpg,
                                 fileNameFormat = config.fileNameFormat,
-                                folderStructure = config.folderStructure
+                                folderStructure = config.folderStructure,
+                                fileExtension = outputExtension,
+                                mimeType = outputMimeType
                             ) { pct, msg ->
                                 updateItemProgress(itemId, pct, msg)
                             }
@@ -756,7 +845,8 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                                 artistName = finalArtistToUse,
                                 songTitle = finalTitleToUse,
                                 albumName = finalAlbumToUse,
-                                artworkBytes = coverBytes
+                                artworkBytes = coverBytes,
+                                fileExtension = outputExtension
                             ) { pct, msg ->
                                 updateItemProgress(itemId, pct, msg)
                             }
@@ -779,13 +869,14 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                                     remotePath = finalStoragePath,
                                     fileSizeBytes = finalStorageSizeBytes,
                                     status = "SUCCESS",
-                                    bitrateKbps = normRes.bitrateKbps,
-                                    originalLufs = normRes.originalLufs,
-                                    targetLufs = normRes.targetLufs,
-                                    appliedGainDb = normRes.measuredGainDb,
+                                    bitrateKbps = outputBitrateKbps,
+                                    originalLufs = outputOrigLufs,
+                                    targetLufs = outputTargetLufs,
+                                    appliedGainDb = outputGainDb,
                                     hasLyrics = !lyricsToUse.isNullOrBlank(),
                                     coverResolution = if (coverBytes != null) "600x600 px (JPEG)" else appContext.getString(com.nasmusicdrop.app.R.string.queue_cover_yt),
-                                    lyrics = lyricsToUse
+                                    lyrics = lyricsToUse,
+                                    audioFormat = outputFormatLabel
                                 )
                             )
 

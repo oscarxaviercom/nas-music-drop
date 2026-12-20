@@ -674,7 +674,11 @@ fun SongDetailsDialog(
 
                         DetailRow(
                             label = stringResource(R.string.history_label_format),
-                            value = "MP3 ${item.bitrateKbps} kbps CBR (LAME)"
+                            value = when (item.audioFormat.uppercase()) {
+                                "OPUS" -> "OPUS ${item.bitrateKbps} kbps (Original)"
+                                "AAC" -> "AAC ${item.bitrateKbps} kbps (.m4a)"
+                                else -> "MP3 ${item.bitrateKbps} kbps CBR (LAME)"
+                            }
                         )
                         DetailRow(
                             label = stringResource(R.string.history_label_loudness),

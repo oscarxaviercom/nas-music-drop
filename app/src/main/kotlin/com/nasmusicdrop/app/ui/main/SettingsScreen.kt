@@ -60,7 +60,8 @@ fun SettingsScreen(
     var checkDuplicates by remember(currentConfig) { mutableStateOf(currentConfig.checkDuplicates) }
     var saveFolderCoverJpg by remember(currentConfig) { mutableStateOf(currentConfig.saveFolderCoverJpg) }
     var folderStructure by remember(currentConfig) { mutableStateOf(currentConfig.folderStructure) }
-    var bitrateKbps by remember(currentConfig) { mutableIntStateOf(currentConfig.bitrateKbps) }
+    var audioFormat by remember(currentConfig) { mutableStateOf(com.nasmusicdrop.app.data.model.sanitizeAudioFormat(currentConfig.audioFormat)) }
+    var bitrateKbps by remember(currentConfig) { mutableIntStateOf(com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(currentConfig.audioFormat, currentConfig.bitrateKbps)) }
     var themeMode by remember(currentConfig) { mutableStateOf(currentConfig.themeMode) }
     var accentColor by remember(currentConfig) { mutableStateOf(currentConfig.accentColor) }
     var wifiOnly by remember(currentConfig) { mutableStateOf(currentConfig.wifiOnly) }
@@ -88,7 +89,8 @@ fun SettingsScreen(
         baseAudioPath = baseAudioPath.trim(),
         normalizeVolume = normalizeVolume,
         targetLufs = targetLufs,
-        bitrateKbps = bitrateKbps,
+        audioFormat = audioFormat,
+        bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(audioFormat, bitrateKbps),
         autoSelectBestIp = autoSelectBestIp,
         checkDuplicates = checkDuplicates,
         saveFolderCoverJpg = saveFolderCoverJpg,
@@ -640,7 +642,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = stringResource(R.string.settings_mp3_quality),
+                    text = "Formato de audio",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
@@ -650,18 +652,98 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChip(
-                        selected = bitrateKbps == 192,
-                        onClick = { bitrateKbps = 192; autoSave() },
-                        label = { Text("192 kbps", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        selected = audioFormat == "OPUS",
+                        onClick = {
+                            audioFormat = "OPUS"
+                            bitrateKbps = 0
+                            autoSave()
+                        },
+                        label = { Text("Opus (rec.)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChip(
-                        selected = bitrateKbps == 320,
-                        onClick = { bitrateKbps = 320; autoSave() },
-                        label = { Text("320 kbps", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        selected = audioFormat == "AAC",
+                        onClick = {
+                            audioFormat = "AAC"
+                            bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat("AAC", bitrateKbps)
+                            autoSave()
+                        },
+                        label = { Text("AAC (.m4a)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = audioFormat == "MP3",
+                        onClick = {
+                            audioFormat = "MP3"
+                            bitrateKbps = 192
+                            autoSave()
+                        },
+                        label = { Text("MP3", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_mp3_quality),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when (audioFormat) {
+                        "OPUS" -> {
+                            FilterChip(
+                                selected = true,
+                                onClick = { bitrateKbps = 0; autoSave() },
+                                label = { Text("Original / Sin recodificar", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        "AAC" -> {
+                            FilterChip(
+                                selected = bitrateKbps == 0,
+                                onClick = { bitrateKbps = 0; autoSave() },
+                                label = { Text("Original", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = bitrateKbps == 160,
+                                onClick = { bitrateKbps = 160; autoSave() },
+                                label = { Text("160 kbps", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = bitrateKbps == 192,
+                                onClick = { bitrateKbps = 192; autoSave() },
+                                label = { Text("192 kbps", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        else -> {
+                            FilterChip(
+                                selected = true,
+                                onClick = { bitrateKbps = 192; autoSave() },
+                                label = { Text("192 kbps (máx.)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = when (audioFormat) {
+                        "OPUS" -> "Copia directa de itag 251 (~128–160 kbps VBR) sin doble compresión."
+                        "AAC" -> "Copia directa de itag 140 (128 kbps) o límite 160–192 kbps."
+                        else -> "Formato heredado con normalización EBU R128 y etiquetas ID3v2.3 (máx. 192 kbps)."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

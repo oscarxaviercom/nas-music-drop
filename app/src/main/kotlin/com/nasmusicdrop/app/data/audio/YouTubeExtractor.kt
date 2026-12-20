@@ -102,6 +102,7 @@ object YouTubeExtractor {
         val success: Boolean,
         val tempAudioFile: File? = null,
         val mimeType: String = "audio/mp4",
+        val bitrateKbps: Int = 0,
         val error: String? = null
     )
 
@@ -317,12 +318,15 @@ object YouTubeExtractor {
     suspend fun downloadAudioStream(
         context: Context,
         videoId: String,
+        preferredFormat: String = "OPUS",
         onProgress: (percent: Int, statusText: String) -> Unit
     ): AudioDownloadResult = withContext(Dispatchers.IO) {
+        val normalizedFmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(preferredFormat)
+        val cacheKey = "yt_${videoId}_$normalizedFmt"
         val destFile = File(context.cacheDir, "yt_raw_${videoId}_${System.currentTimeMillis()}.tmp")
 
         try {
-            val cached = getCachedStream("yt_$videoId")
+            val cached = getCachedStream(cacheKey)
             val streamUrl: String
             val mimeType: String
             val bitrateKbps: Int
@@ -331,7 +335,7 @@ object YouTubeExtractor {
                 streamUrl = cached.url
                 mimeType = cached.mimeType
                 bitrateKbps = cached.bitrateKbps
-                Log.i(TAG, "Stream cache HIT | videoId=$videoId | client=${extractClientHint(streamUrl)} | mime=$mimeType | bitrate=${bitrateKbps}k")
+                Log.i(TAG, "Stream cache HIT | videoId=$videoId | fmt=$normalizedFmt | client=${extractClientHint(streamUrl)} | mime=$mimeType | bitrate=${bitrateKbps}k")
             } else {
                 ensureNewPipeInit()
                 onProgress(15, "Resolviendo stream oficial con NewPipeExtractor...")
@@ -348,17 +352,18 @@ object YouTubeExtractor {
                     )
                 }
 
-                // Preferir AAC (m4a >= 120k) para decodificación hardware ultrarrápida en Android; si no, mayor bitrate
-                val selectedStream = selectBestAudioStream(audioStreams) ?: audioStreams[0]
+                // Selección según formato preferido: OPUS (itag 251) recomendado, o AAC (itag 140)
+                val selectedStream = selectBestAudioStream(audioStreams, normalizedFmt) ?: audioStreams[0]
                 streamUrl = selectedStream.content
                 mimeType = selectedStream.format?.mimeType ?: "audio/mp4"
-                bitrateKbps = selectedStream.averageBitrate / 1000
-                Log.i(TAG, "Stream resuelto con NewPipe | videoId=$videoId | client=${extractClientHint(streamUrl)} | delivery=${selectedStream.deliveryMethod} | mime=$mimeType | bitrate=${bitrateKbps}k")
-                cacheStream("yt_$videoId", streamUrl, mimeType, bitrateKbps)
+                bitrateKbps = (selectedStream.averageBitrate / 1000).coerceAtLeast(0)
+                Log.i(TAG, "Stream resuelto con NewPipe | videoId=$videoId | fmt=$normalizedFmt | client=${extractClientHint(streamUrl)} | delivery=${selectedStream.deliveryMethod} | mime=$mimeType | bitrate=${bitrateKbps}k")
+                cacheStream(cacheKey, streamUrl, mimeType, bitrateKbps)
             }
 
             onProgress(30, "Descargando audio de alta fidelidad (${bitrateKbps}k)...")
-            return@withContext downloadStreamToFile(streamUrl, mimeType, destFile, onProgress, cacheKey = "yt_$videoId")
+            val dl = downloadStreamToFile(streamUrl, mimeType, destFile, onProgress, cacheKey = cacheKey)
+            return@withContext dl.copy(bitrateKbps = bitrateKbps)
         } catch (e: Exception) {
             Log.e(TAG, "Excepción NewPipe al resolver videoId=$videoId | ${e.javaClass.name}: ${e.message}", e)
             try { destFile.delete() } catch (_: Exception) {}
@@ -620,16 +625,29 @@ object YouTubeExtractor {
     }
 
     private fun selectBestAudioStream(
-        audioStreams: List<org.schabi.newpipe.extractor.stream.AudioStream>?
+        audioStreams: List<org.schabi.newpipe.extractor.stream.AudioStream>?,
+        preferredFormat: String = "OPUS"
     ): org.schabi.newpipe.extractor.stream.AudioStream? {
         if (audioStreams.isNullOrEmpty()) return null
+        val fmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(preferredFormat)
+        val opusStream = audioStreams
+            .filter {
+                val mime = it.format?.mimeType?.lowercase() ?: ""
+                val suffix = it.format?.suffix?.lowercase() ?: ""
+                mime.contains("opus") || mime.contains("webm") || suffix == "opus" || suffix == "webm"
+            }
+            .maxByOrNull { it.averageBitrate }
         val hardwareAac = audioStreams
             .filter {
                 val mime = it.format?.mimeType?.lowercase() ?: ""
                 (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")) && it.averageBitrate >= 96_000
             }
             .maxByOrNull { it.averageBitrate }
-        return hardwareAac ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
+
+        return when (fmt) {
+            "OPUS" -> opusStream ?: hardwareAac ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
+            else -> hardwareAac ?: opusStream ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
+        }
     }
 
     suspend fun getAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {

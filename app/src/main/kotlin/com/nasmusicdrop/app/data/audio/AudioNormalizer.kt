@@ -210,11 +210,12 @@ object AudioNormalizer {
             val gainDb = if (normalize) (targetLufs - measuredDb).coerceIn(-18.0, 14.0) else 0.0
             val gainMultiplier = 10.0.pow(gainDb / 20.0)
 
-            onProgress(86, "Codificando a MP3 ${bitrateKbps}k con LAME (Ganancia: ${String.format(java.util.Locale.US, "%.1f", gainDb)} dB)...")
+            val safeBitrate = bitrateKbps.coerceIn(64, 192)
+            onProgress(86, "Codificando a MP3 ${safeBitrate}k con LAME (Ganancia: ${String.format(java.util.Locale.US, "%.1f", gainDb)} dB)...")
 
             // Inicializar motor LAME en calidad 5 (estándar rápido para móvil: mitad de tiempo, misma fidelidad)
             // init(inSamplerate, inChannel, outSamplerate, outBitrate, quality)
-            LameControl.init(sampleRate, channelCount, sampleRate, bitrateKbps, 5)
+            LameControl.init(sampleRate, channelCount, sampleRate, safeBitrate, 5)
             try {
                 java.io.BufferedOutputStream(FileOutputStream(outputFile), 65536).use { mp3Out ->
                     val applyTrimFadeOut = endTimeSeconds > startTimeSeconds && endTimeSeconds > 0L
@@ -315,7 +316,7 @@ object AudioNormalizer {
             try { rawPcmFile.delete() } catch (_: Exception) {}
             try { inputFile.delete() } catch (_: Exception) {}
 
-            onProgress(92, "MP3 ${bitrateKbps}k normalizado y listo.")
+            onProgress(92, "MP3 ${safeBitrate}k normalizado y listo.")
 
             return@withContext NormalizationResult(
                 success = true,
@@ -323,7 +324,7 @@ object AudioNormalizer {
                 originalLufs = measuredDb,
                 measuredGainDb = gainDb,
                 targetLufs = targetLufs,
-                bitrateKbps = bitrateKbps
+                bitrateKbps = safeBitrate
             )
 
         } catch (e: Exception) {
