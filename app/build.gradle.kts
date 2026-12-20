@@ -13,8 +13,8 @@ android {
     applicationId = "com.nasmusicdrop.app"
     minSdk = 26
     targetSdk = 35
-    versionCode = 54
-    versionName = "2.4.10"
+    versionCode = 55
+    versionName = "2.4.11"
   }
 
   signingConfigs {

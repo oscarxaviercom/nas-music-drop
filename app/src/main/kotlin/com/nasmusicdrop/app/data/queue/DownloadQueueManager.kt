@@ -294,7 +294,8 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
         val videoId = when {
             isSoundCloud -> "sc_${trimmed.hashCode()}"
             extractedId != null -> extractedId
-            initialStatus == QueueStatus.FAILED -> "unresolved_${java.util.UUID.randomUUID().toString().take(8)}"
+            initialStatus == QueueStatus.FAILED || initialStatus == QueueStatus.DUPLICATE_FOUND ->
+                "unresolved_${java.util.UUID.randomUUID().toString().take(8)}"
             else -> null
         }
         if (videoId == null) {
@@ -904,7 +905,10 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                             markItemFailed(itemId, saveErrorMsg ?: "Error al guardar el archivo.")
                         }
                     } catch (e: CancellationException) {
-                        updateItemStatus(itemId, QueueStatus.CANCELLED, 0, "Descarga cancelada por el usuario")
+                        val curStatus = _queueList.value.firstOrNull { it.id == itemId }?.status
+                        if (curStatus != QueueStatus.DUPLICATE_FOUND && curStatus != QueueStatus.COMPLETED) {
+                            updateItemStatus(itemId, QueueStatus.CANCELLED, 0, "Descarga cancelada por el usuario")
+                        }
                     } catch (e: Exception) {
                         markItemFailed(itemId, formatGeneralError(e))
                     } finally {
@@ -918,7 +922,10 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
             }
 
         } catch (e: CancellationException) {
-            updateItemStatus(itemId, QueueStatus.CANCELLED, 0, "Descarga cancelada por el usuario")
+            val curStatus = _queueList.value.firstOrNull { it.id == itemId }?.status
+            if (curStatus != QueueStatus.DUPLICATE_FOUND && curStatus != QueueStatus.COMPLETED) {
+                updateItemStatus(itemId, QueueStatus.CANCELLED, 0, "Descarga cancelada por el usuario")
+            }
         } catch (e: Exception) {
             markItemFailed(itemId, formatGeneralError(e))
         } finally {
@@ -1231,6 +1238,57 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
 
     fun overwriteDuplicate(itemId: String) {
         forceOverwriteItems.add(itemId)
+        val targetItem = _queueList.value.firstOrNull { it.id == itemId }
+        if (targetItem != null && targetItem.videoId.startsWith("unresolved_")) {
+            _queueList.update { list ->
+                list.map {
+                    if (it.id == itemId) {
+                        it.copy(
+                            status = QueueStatus.ANALYZING,
+                            progressPercent = 5,
+                            progressStatusText = "Buscando en YouTube para volver a descargar..."
+                        )
+                    } else it
+                }
+            }
+            scope.launch(Dispatchers.IO) {
+                val track = com.nasmusicdrop.app.data.external.ExternalTrack(
+                    title = targetItem.title,
+                    artist = targetItem.artist,
+                    album = targetItem.album,
+                    durationSeconds = 0L,
+                    coverUrl = targetItem.thumbnailUrl,
+                    platform = "External",
+                    originalUrl = targetItem.url
+                )
+                val match = com.nasmusicdrop.app.data.external.ExternalPlatformManager.searchBestYouTubeMatch(
+                    track,
+                    repository.getConfig().durationToleranceSeconds.toLong()
+                )
+                when (match) {
+                    is com.nasmusicdrop.app.data.external.YouTubeMatchResult.Success -> {
+                        _queueList.update { list ->
+                            list.map {
+                                if (it.id == itemId) {
+                                    it.copy(
+                                        url = "https://youtu.be/${match.videoId}",
+                                        videoId = match.videoId,
+                                        status = QueueStatus.QUEUED,
+                                        progressPercent = 0,
+                                        progressStatusText = "En cola para sobrescribir..."
+                                    )
+                                } else it
+                            }
+                        }
+                        startQueueWorker()
+                    }
+                    is com.nasmusicdrop.app.data.external.YouTubeMatchResult.Failure -> {
+                        markItemFailed(itemId, match.reason)
+                    }
+                }
+            }
+            return
+        }
         _queueList.update { list ->
             list.map {
                 if (it.id == itemId) {
