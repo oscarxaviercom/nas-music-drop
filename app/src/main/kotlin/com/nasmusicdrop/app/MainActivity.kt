@@ -457,14 +457,21 @@ private fun formatReleaseNotesMarkdown(raw: String): androidx.compose.ui.text.An
     val lines = raw.replace("\r\n", "\n").lines()
     return androidx.compose.ui.text.buildAnnotatedString {
         lines.forEachIndexed { index, rawLine ->
-            val trimmed = rawLine.trimEnd()
+            val trimmed = rawLine.trim()
+            if (trimmed == "---" || trimmed == "***" || trimmed == "___") {
+                append("\n")
+                return@forEachIndexed
+            }
+
             val isHeading = trimmed.startsWith("#")
             val content = when {
                 isHeading -> trimmed.trimStart('#').trim()
                 trimmed.startsWith("- ") -> "• ${trimmed.drop(2)}"
                 trimmed.startsWith("* ") -> "• ${trimmed.drop(2)}"
-                else -> trimmed
+                else -> rawLine.trimEnd()
             }
+                .replace(Regex("""\[([^\]]+)]\([^)]+\)"""), "$1")
+                .replace("``", "`")
 
             val startIdx = length
             var i = 0
@@ -472,14 +479,30 @@ private fun formatReleaseNotesMarkdown(raw: String): androidx.compose.ui.text.An
                 if (content.startsWith("**", i)) {
                     val end = content.indexOf("**", i + 2)
                     if (end != -1) {
+                        val inner = content.substring(i + 2, end).replace("`", "")
                         val boldStart = length
-                        append(content.substring(i + 2, end))
+                        append(inner)
                         addStyle(
                             androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.Bold),
                             boldStart,
                             length
                         )
                         i = end + 2
+                        continue
+                    }
+                }
+                if (content[i] == '*' && (i + 1 < content.length && content[i + 1] != ' ')) {
+                    val end = content.indexOf('*', i + 1)
+                    if (end != -1 && end > i + 1) {
+                        val inner = content.substring(i + 1, end).replace("`", "")
+                        val italicStart = length
+                        append(inner)
+                        addStyle(
+                            androidx.compose.ui.text.SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic),
+                            italicStart,
+                            length
+                        )
+                        i = end + 1
                         continue
                     }
                 }
