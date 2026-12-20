@@ -26,29 +26,38 @@ object GenericTagWriter {
         extension: String
     ): File {
         val ext = extension.trim().trimStart('.').lowercase()
-        val firstAttempt = tryWriteTags(audioFile, tagData, ext)
-        if (firstAttempt != null) return firstAttempt
 
-        // Fallback específico para .m4a (stream copy sin recodificar para convertir fMP4 -> MP4 estándar)
+        // Para .m4a usamos nuestro escritor puro Kotlin de átomos MP4 (moov -> udta -> meta -> ilst),
+        // mucho más fiable en Android que JAudioTagger 2.2.3. Si el origen es fMP4, remuxeamos primero sin pérdida.
         if (ext == "m4a") {
+            val taggedDirect = File(audioFile.parentFile, "tagged_mp4_${System.currentTimeMillis()}.m4a")
+            if (Mp4TagWriter.writeTags(audioFile, taggedDirect, tagData)) {
+                Log.i(TAG, "Tags/carátula escritos en .m4a con Mp4TagWriter (${taggedDirect.length()} bytes)")
+                return taggedDirect
+            }
+            try { taggedDirect.delete() } catch (_: Exception) {}
+
             val remuxed = File(audioFile.parentFile, "remux_${System.currentTimeMillis()}.m4a")
+            val taggedAfterRemux = File(audioFile.parentFile, "tagged_mp4_rmx_${System.currentTimeMillis()}.m4a")
             return try {
-                if (remuxToStandardM4a(audioFile, remuxed)) {
-                    val secondAttempt = tryWriteTags(remuxed, tagData, ext)
+                if (remuxToStandardM4a(audioFile, remuxed) && Mp4TagWriter.writeTags(remuxed, taggedAfterRemux, tagData)) {
                     try { remuxed.delete() } catch (_: Exception) {}
-                    if (secondAttempt != null) {
-                        Log.i(TAG, "Tags/carátula escritos en .m4a tras remux sin recodificar")
-                        return secondAttempt
-                    }
+                    Log.i(TAG, "Tags/carátula escritos en .m4a tras remux sin recodificar (${taggedAfterRemux.length()} bytes)")
+                    taggedAfterRemux
+                } else {
+                    try { remuxed.delete() } catch (_: Exception) {}
+                    try { taggedAfterRemux.delete() } catch (_: Exception) {}
+                    audioFile
                 }
-                audioFile
             } catch (e: Exception) {
                 Log.w(TAG, "Fallback remux .m4a falló: ${e.javaClass.simpleName}: ${e.message}")
                 try { remuxed.delete() } catch (_: Exception) {}
+                try { taggedAfterRemux.delete() } catch (_: Exception) {}
                 audioFile
             }
         }
-        return audioFile
+
+        return tryWriteTags(audioFile, tagData, ext) ?: audioFile
     }
 
     private fun tryWriteTags(

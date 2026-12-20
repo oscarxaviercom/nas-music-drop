@@ -76,4 +76,60 @@ class CoreLogicTest {
         assertEquals(0xF8.toByte(), frame[1])
         assertTrue(frame.size > 4096 * 4)
     }
+
+    @Test
+    fun mp4TagWriter_writesTitleArtistAlbumLyricsAndCoverAtoms() {
+        val tmpDir = java.nio.file.Files.createTempDirectory("mp4test").toFile()
+        try {
+            fun box(type: String, payload: ByteArray): ByteArray {
+                val out = ByteArray(8 + payload.size)
+                java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.BIG_ENDIAN).apply {
+                    putInt(out.size)
+                    put(type.toByteArray(Charsets.ISO_8859_1))
+                    put(payload)
+                }
+                return out
+            }
+            val src = java.io.File(tmpDir, "src.m4a")
+            val dst = java.io.File(tmpDir, "dst.m4a")
+            val ftyp = box("ftyp", ByteArray(8))
+            val mdat = box("mdat", ByteArray(16))
+            val moov = box("moov", box("mvhd", ByteArray(16)))
+            src.writeBytes(ftyp + mdat + moov)
+
+            val fakeJpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3, 4)
+            val ok = com.nasmusicdrop.app.data.audio.Mp4TagWriter.writeTags(
+                src,
+                dst,
+                com.nasmusicdrop.app.data.audio.Id3TagWriter.TagData(
+                    title = "Unbelievable",
+                    artist = "EMF",
+                    album = "Schubert Dip",
+                    year = "1990",
+                    trackNumber = 3,
+                    genre = "Rock",
+                    artworkUrl = "",
+                    artworkBytes = fakeJpeg,
+                    lyrics = "You're unbelievable"
+                )
+            )
+            assertTrue("Mp4TagWriter should succeed", ok)
+            val written = dst.readBytes()
+            val latin1 = String(written, Charsets.ISO_8859_1)
+            assertTrue(latin1.contains("udta"))
+            assertTrue(latin1.contains("ilst"))
+            assertTrue(latin1.contains("\u00A9nam"))
+            assertTrue(latin1.contains("\u00A9ART"))
+            assertTrue(latin1.contains("\u00A9alb"))
+            assertTrue(latin1.contains("\u00A9day"))
+            assertTrue(latin1.contains("\u00A9gen"))
+            assertTrue(latin1.contains("\u00A9lyr"))
+            assertTrue(latin1.contains("covr"))
+            assertTrue(latin1.contains("Unbelievable"))
+            assertTrue(latin1.contains("Schubert Dip"))
+            assertTrue(latin1.contains("You're unbelievable"))
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
