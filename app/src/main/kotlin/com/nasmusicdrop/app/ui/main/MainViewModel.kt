@@ -1131,6 +1131,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun exportBackupJson(): String = repository.exportBackupJson()
+
+    fun importBackupJson(jsonStr: String) = repository.importBackupJson(jsonStr)
+
     override fun onCleared() {
         recognitionJob?.cancel()
         previewPlayer.stopPreview()

@@ -709,7 +709,8 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                             genre = currentCandidate?.genre ?: "",
                             artworkUrl = artUrlToUse,
                             artworkBytes = coverBytes,
-                            lyrics = lyricsToUse
+                            lyrics = lyricsToUse,
+                            sourceUrl = currentQueueItem?.url ?: ""
                         )
 
                         if (canStreamCopy) {
@@ -801,7 +802,8 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                                     genre = currentCandidate?.genre ?: "",
                                     artworkUrl = artUrlToUse,
                                     artworkBytes = coverBytes,
-                                    lyrics = lyricsToUse
+                                    lyrics = lyricsToUse,
+                                    sourceUrl = currentQueueItem?.url ?: ""
                                 )
                             )
 

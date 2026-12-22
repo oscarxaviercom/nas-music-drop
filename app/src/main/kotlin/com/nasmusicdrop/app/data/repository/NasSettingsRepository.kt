@@ -289,4 +289,172 @@ class NasSettingsRepository private constructor(context: Context) {
         } catch (_: Exception) {}
         return list
     }
+
+    data class ImportBackupResult(
+        val success: Boolean,
+        val historyCount: Int = 0,
+        val error: String? = null
+    )
+
+    /**
+     * Exporta los ajustes (excluyendo siempre la contraseña SMB) y el historial en JSON.
+     */
+    fun exportBackupJson(): String {
+        val cfg = getConfig()
+        val cfgObj = JSONObject().apply {
+            put("destination_mode", cfg.destinationMode)
+            put("tailscale_ip", cfg.tailscaleIp)
+            put("local_ip", cfg.localIp)
+            put("smb_port", cfg.smbPort)
+            put("username", cfg.username)
+            put("share_name", cfg.shareName)
+            put("base_audio_path", cfg.baseAudioPath)
+            put("normalize_volume", cfg.normalizeVolume)
+            put("target_lufs", cfg.targetLufs)
+            put("audio_format", com.nasmusicdrop.app.data.model.sanitizeAudioFormat(cfg.audioFormat))
+            put("bitrate_kbps", com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(cfg.audioFormat, cfg.bitrateKbps))
+            put("auto_select_best_ip", cfg.autoSelectBestIp)
+            put("check_duplicates", cfg.checkDuplicates)
+            put("save_folder_cover_jpg", cfg.saveFolderCoverJpg)
+            put("folder_structure", cfg.folderStructure)
+            put("theme_mode", cfg.themeMode)
+            put("accent_color", cfg.accentColor)
+            put("wifi_only", cfg.wifiOnly)
+            put("duration_tolerance_sec", cfg.durationToleranceSeconds)
+            put("file_name_format", cfg.fileNameFormat)
+            put("auto_clear_completed", cfg.autoClearCompleted)
+            put("auto_check_updates", cfg.autoCheckUpdates)
+        }
+        val histArr = JSONArray()
+        for (item in _historyFlow.value) {
+            histArr.put(JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("artist", item.artist)
+                put("album", item.album)
+                put("year", item.year)
+                put("genre", item.genre)
+                put("trackNumber", item.trackNumber)
+                put("artworkUrl", item.artworkUrl)
+                put("remotePath", item.remotePath)
+                put("fileSizeBytes", item.fileSizeBytes)
+                put("timestamp", item.timestamp)
+                put("status", item.status)
+                put("errorMessage", item.errorMessage ?: "")
+                put("bitrateKbps", item.bitrateKbps)
+                put("originalLufs", item.originalLufs)
+                put("targetLufs", item.targetLufs)
+                put("appliedGainDb", item.appliedGainDb)
+                put("hasLyrics", item.hasLyrics)
+                put("coverResolution", item.coverResolution)
+                put("lyrics", item.lyrics ?: "")
+                put("audioFormat", item.audioFormat)
+            })
+        }
+        return JSONObject().apply {
+            put("version", 1)
+            put("exported_at", System.currentTimeMillis())
+            put("config", cfgObj)
+            put("history", histArr)
+        }.toString(2)
+    }
+
+    /**
+     * Valida e importa una copia de seguridad JSON conservando la contraseña SMB actual.
+     */
+    fun importBackupJson(jsonStr: String): ImportBackupResult {
+        return try {
+            val root = JSONObject(jsonStr)
+            val version = root.optInt("version", -1)
+            if (version < 1 || !root.has("config")) {
+                return ImportBackupResult(false, error = "Invalid backup format")
+            }
+            val cfgObj = root.getJSONObject("config")
+            val current = getConfig()
+            val fmt = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(
+                cfgObj.optString("audio_format", current.audioFormat)
+            )
+            val bitrate = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(
+                fmt,
+                cfgObj.optInt("bitrate_kbps", current.bitrateKbps)
+            )
+            val destMode = cfgObj.optString("destination_mode", current.destinationMode)
+                .let { if (it == "NAS" || it == "LOCAL") it else current.destinationMode }
+            val folderStruct = cfgObj.optString("folder_structure", current.folderStructure)
+                .let { if (it in listOf("NONE", "ARTIST", "ARTIST_ALBUM")) it else current.folderStructure }
+            val lufs = cfgObj.optDouble("target_lufs", current.targetLufs)
+                .let { if (it == -16.0 || it == -14.0 || it == -11.0) it else -14.0 }
+
+            val restoredConfig = current.copy(
+                destinationMode = destMode,
+                tailscaleIp = cfgObj.optString("tailscale_ip", current.tailscaleIp),
+                localIp = cfgObj.optString("local_ip", current.localIp),
+                smbPort = cfgObj.optInt("smb_port", current.smbPort).coerceIn(1, 65535),
+                username = cfgObj.optString("username", current.username),
+                password = current.password, // nunca se sobrescribe desde la copia
+                shareName = cfgObj.optString("share_name", current.shareName),
+                baseAudioPath = cfgObj.optString("base_audio_path", current.baseAudioPath),
+                normalizeVolume = cfgObj.optBoolean("normalize_volume", current.normalizeVolume),
+                targetLufs = lufs,
+                audioFormat = fmt,
+                bitrateKbps = bitrate,
+                autoSelectBestIp = cfgObj.optBoolean("auto_select_best_ip", current.autoSelectBestIp),
+                checkDuplicates = cfgObj.optBoolean("check_duplicates", current.checkDuplicates),
+                saveFolderCoverJpg = cfgObj.optBoolean("save_folder_cover_jpg", current.saveFolderCoverJpg),
+                organizeByAlbum = folderStruct == "ARTIST_ALBUM",
+                folderStructure = folderStruct,
+                themeMode = cfgObj.optString("theme_mode", current.themeMode),
+                accentColor = cfgObj.optString("accent_color", current.accentColor),
+                wifiOnly = cfgObj.optBoolean("wifi_only", current.wifiOnly),
+                durationToleranceSeconds = cfgObj.optInt("duration_tolerance_sec", current.durationToleranceSeconds).coerceIn(0, 120),
+                fileNameFormat = cfgObj.optString("file_name_format", current.fileNameFormat),
+                autoClearCompleted = cfgObj.optBoolean("auto_clear_completed", current.autoClearCompleted),
+                autoCheckUpdates = cfgObj.optBoolean("auto_check_updates", current.autoCheckUpdates)
+            )
+            saveConfig(restoredConfig)
+
+            var importedCount = 0
+            val histArr = root.optJSONArray("history")
+            if (histArr != null) {
+                val list = mutableListOf<UploadHistoryItem>()
+                val limit = minOf(histArr.length(), 100)
+                for (i in 0 until limit) {
+                    val obj = histArr.optJSONObject(i) ?: continue
+                    list.add(
+                        UploadHistoryItem(
+                            id = obj.optString("id", java.util.UUID.randomUUID().toString()),
+                            title = obj.optString("title", ""),
+                            artist = obj.optString("artist", ""),
+                            album = obj.optString("album", ""),
+                            year = obj.optString("year", ""),
+                            genre = obj.optString("genre", ""),
+                            trackNumber = obj.optInt("trackNumber", 1),
+                            artworkUrl = obj.optString("artworkUrl", ""),
+                            remotePath = obj.optString("remotePath", ""),
+                            fileSizeBytes = obj.optLong("fileSizeBytes", 0L),
+                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                            status = obj.optString("status", "SUCCESS"),
+                            errorMessage = obj.optString("errorMessage").takeIf { it.isNotBlank() },
+                            bitrateKbps = obj.optInt("bitrateKbps", 192),
+                            originalLufs = obj.optDouble("originalLufs", -14.0),
+                            targetLufs = obj.optDouble("targetLufs", -14.0),
+                            appliedGainDb = obj.optDouble("appliedGainDb", 0.0),
+                            hasLyrics = obj.optBoolean("hasLyrics", false),
+                            coverResolution = obj.optString("coverResolution", "600x600 px (JPEG)"),
+                            lyrics = obj.optString("lyrics").takeIf { it.isNotBlank() },
+                            audioFormat = com.nasmusicdrop.app.data.model.sanitizeAudioFormat(obj.optString("audioFormat", "AAC"))
+                        )
+                    )
+                }
+                synchronized(this) {
+                    saveHistory(list)
+                    _historyFlow.value = list
+                }
+                importedCount = list.size
+            }
+            ImportBackupResult(true, historyCount = importedCount)
+        } catch (e: Exception) {
+            ImportBackupResult(false, error = e.message ?: "Invalid JSON")
+        }
+    }
 }

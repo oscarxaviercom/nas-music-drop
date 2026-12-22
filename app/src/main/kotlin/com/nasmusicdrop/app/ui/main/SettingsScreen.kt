@@ -1,6 +1,9 @@
 package com.nasmusicdrop.app.ui.main
 
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,8 +77,40 @@ fun SettingsScreen(
     var isPasswordVisible by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }
     var showUserGuideDialog by remember { mutableStateOf(false) }
-    var showAudioFormatDialog by remember { mutableStateOf(false) }
     var cacheBytes by remember { mutableLongStateOf(viewModel.getCacheSizeBytes()) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(viewModel.exportBackupJson().toByteArray(Charsets.UTF_8))
+                }
+                Toast.makeText(context, context.getString(R.string.settings_backup_exported_toast), Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                Toast.makeText(context, context.getString(R.string.settings_backup_error_toast, e.message ?: "error"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val json = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() } ?: ""
+                val res = viewModel.importBackupJson(json)
+                if (res.success) {
+                    Toast.makeText(context, context.getString(R.string.settings_backup_imported_toast, res.historyCount), Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, context.getString(R.string.settings_backup_error_toast, res.error ?: "invalid"), Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, context.getString(R.string.settings_backup_error_toast, e.message ?: "error"), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     val isNasMode = destinationMode == "NAS"
 
@@ -643,20 +678,18 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "Formato de audio",
+                    text = stringResource(R.string.settings_audio_format_title),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "AAC" to "AAC (.m4a, rec.)",
-                        "MP3" to "MP3"
+                        "AAC" to stringResource(R.string.settings_audio_format_aac),
+                        "MP3" to stringResource(R.string.settings_audio_format_mp3)
                     ).forEach { (fmt, label) ->
                         FilterChip(
                             selected = audioFormat == fmt,
@@ -665,60 +698,62 @@ fun SettingsScreen(
                                 bitrateKbps = com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat(fmt, bitrateKbps)
                                 autoSave()
                             },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = stringResource(R.string.settings_audio_quality_title),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                val bitrateOptions = if (audioFormat == "AAC") {
+                    listOf(0, 128, 160, 192, 256)
+                } else {
+                    listOf(128, 160, 192)
+                }
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    bitrateOptions.forEach { kbps ->
+                        val label = if (kbps == 0) {
+                            stringResource(R.string.settings_audio_quality_original)
+                        } else {
+                            "$kbps kbps"
+                        }
+                        FilterChip(
+                            selected = bitrateKbps == kbps,
+                            onClick = {
+                                bitrateKbps = kbps
+                                autoSave()
+                            },
                             label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val currentQualitySummary = when (audioFormat) {
-                    "AAC" -> if (bitrateKbps == 0) "AAC (.m4a) · Original" else "AAC (.m4a) · $bitrateKbps kbps"
-                    else -> "MP3 · $bitrateKbps kbps CBR"
-                }
-
-                FilledTonalButton(
-                    onClick = { showAudioFormatDialog = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Recodificar / Calidad: $currentQualitySummary",
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (showAudioFormatDialog) {
-                    AudioFormatConfigDialog(
-                        title = "Formato y recodificación",
-                        initialFormat = audioFormat,
-                        initialBitrateKbps = bitrateKbps,
-                        initialNormalize = normalizeVolume,
-                        initialTargetLufs = targetLufs,
-                        confirmLabel = "Guardar ajuste",
-                        onDismiss = { showAudioFormatDialog = false },
-                        onConfirm = { newFmt, newBitrate, newNorm, newLufs ->
-                            audioFormat = newFmt
-                            bitrateKbps = newBitrate
-                            normalizeVolume = newNorm
-                            targetLufs = newLufs
-                            autoSave()
-                            showAudioFormatDialog = false
-                        }
-                    )
-                }
-
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = when (audioFormat) {
-                        "AAC" -> "Copia directa de itag 140 (128 kbps) o recodificación AAC 128–256 kbps con carátula y etiquetas en .m4a."
-                        else -> "Formato heredado con normalización EBU R128 y etiquetas ID3v2.3 (máx. 192 kbps)."
-                    },
+                    text = stringResource(
+                        if (audioFormat == "AAC") R.string.settings_audio_desc_aac
+                        else R.string.settings_audio_desc_mp3
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -865,6 +900,67 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(stringResource(R.string.settings_check_updates_btn))
                 }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { exportBackupLauncher.launch("musicdrop-backup.json") },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_backup_export_btn),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.settings_backup_import_btn),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = {
+                    val shareIntent = com.nasmusicdrop.app.data.AppLog.buildShareIntent(context)
+                    if (shareIntent != null) {
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, context.getString(R.string.settings_share_log_title))
+                        )
+                    } else {
+                        Toast.makeText(context, context.getString(R.string.settings_share_log_empty_toast), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(stringResource(R.string.settings_share_log_btn))
             }
 
             Spacer(modifier = Modifier.height(10.dp))

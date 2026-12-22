@@ -399,4 +399,19 @@
     <string name="update_check_http_error">GitHub returned status %1$d.</string>
     <string name="update_check_failed">Could not check for updates: %1$s</string>
     <string name="update_download_failed">Failed to download update: %1$s</string>
+    <string name="settings_audio_format_title">Audio format</string>
+    <string name="settings_audio_format_aac">AAC (.m4a, rec.)</string>
+    <string name="settings_audio_format_mp3">MP3</string>
+    <string name="settings_audio_quality_title">Quality / bitrate</string>
+    <string name="settings_audio_quality_original">Original</string>
+    <string name="settings_audio_desc_aac">Direct stream copy of itag 140 (128 kbps) or AAC re-encoding at 128–256 kbps with cover art, lyrics, and tags in .m4a.</string>
+    <string name="settings_audio_desc_mp3">Legacy format with EBU R128 normalization and ID3v2.3 tags (max. 192 kbps CBR).</string>
+    <string name="settings_backup_export_btn">Export backup</string>
+    <string name="settings_backup_import_btn">Import backup</string>
+    <string name="settings_backup_exported_toast">Backup exported (SMB password excluded).</string>
+    <string name="settings_backup_imported_toast">Backup restored (%1$d history items).</string>
+    <string name="settings_backup_error_toast">Could not process backup: %1$s</string>
+    <string name="settings_share_log_btn">Share diagnostics log</string>
+    <string name="settings_share_log_empty_toast">No diagnostic log entries yet.</string>
+    <string name="settings_share_log_title">Share Music Drop log</string>
 </resources>

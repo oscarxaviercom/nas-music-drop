@@ -399,4 +399,19 @@
     <string name="update_check_http_error">O GitHub devolveu o código %1$d.</string>
     <string name="update_check_failed">Não foi possível procurar atualizações: %1$s</string>
     <string name="update_download_failed">Falha ao transferir a atualização: %1$s</string>
+    <string name="settings_audio_format_title">Formato de áudio</string>
+    <string name="settings_audio_format_aac">AAC (.m4a, rec.)</string>
+    <string name="settings_audio_format_mp3">MP3</string>
+    <string name="settings_audio_quality_title">Qualidade / bitrate</string>
+    <string name="settings_audio_quality_original">Original</string>
+    <string name="settings_audio_desc_aac">Cópia direta de itag 140 (128 kbps) ou recodificação AAC 128–256 kbps com capa, letra e etiquetas em .m4a.</string>
+    <string name="settings_audio_desc_mp3">Formato legado com normalização EBU R128 e etiquetas ID3v2.3 (máx. 192 kbps CBR).</string>
+    <string name="settings_backup_export_btn">Exportar cópia</string>
+    <string name="settings_backup_import_btn">Importar cópia</string>
+    <string name="settings_backup_exported_toast">Cópia exportada (sem palavra-passe SMB).</string>
+    <string name="settings_backup_imported_toast">Cópia restaurada (%1$d itens no histórico).</string>
+    <string name="settings_backup_error_toast">Não foi possível processar a cópia: %1$s</string>
+    <string name="settings_share_log_btn">Partilhar registo de diagnóstico</string>
+    <string name="settings_share_log_empty_toast">Ainda não há entradas no registo.</string>
+    <string name="settings_share_log_title">Partilhar registo do Music Drop</string>
 </resources>

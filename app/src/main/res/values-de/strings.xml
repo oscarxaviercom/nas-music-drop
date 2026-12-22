@@ -399,4 +399,19 @@
     <string name="update_check_http_error">GitHub antwortete mit Status %1$d.</string>
     <string name="update_check_failed">Update-Prüfung fehlgeschlagen: %1$s</string>
     <string name="update_download_failed">Update-Download fehlgeschlagen: %1$s</string>
+    <string name="settings_audio_format_title">Audioformat</string>
+    <string name="settings_audio_format_aac">AAC (.m4a, empf.)</string>
+    <string name="settings_audio_format_mp3">MP3</string>
+    <string name="settings_audio_quality_title">Qualität / Bitrate</string>
+    <string name="settings_audio_quality_original">Original</string>
+    <string name="settings_audio_desc_aac">Direkte Kopie von itag 140 (128 kbps) oder AAC-Neucodierung mit 128–256 kbps inkl. Cover, Liedtext und Tags in .m4a.</string>
+    <string name="settings_audio_desc_mp3">Legacy-Format mit EBU R128-Normalisierung und ID3v2.3-Tags (max. 192 kbps CBR).</string>
+    <string name="settings_backup_export_btn">Backup exportieren</string>
+    <string name="settings_backup_import_btn">Backup importieren</string>
+    <string name="settings_backup_exported_toast">Backup exportiert (ohne SMB-Passwort).</string>
+    <string name="settings_backup_imported_toast">Backup wiederhergestellt (%1$d Verlaufseinträge).</string>
+    <string name="settings_backup_error_toast">Backup konnte nicht verarbeitet werden: %1$s</string>
+    <string name="settings_share_log_btn">Diagnoseprotokoll teilen</string>
+    <string name="settings_share_log_empty_toast">Noch keine Protokolleinträge vorhanden.</string>
+    <string name="settings_share_log_title">Music Drop-Protokoll teilen</string>
 </resources>

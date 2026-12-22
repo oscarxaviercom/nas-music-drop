@@ -399,4 +399,19 @@
     <string name="update_check_http_error">GitHub a renvoyé le code %1$d.</string>
     <string name="update_check_failed">Impossible de vérifier les mises à jour : %1$s</string>
     <string name="update_download_failed">Échec du téléchargement de la mise à jour : %1$s</string>
+    <string name="settings_audio_format_title">Format audio</string>
+    <string name="settings_audio_format_aac">AAC (.m4a, rec.)</string>
+    <string name="settings_audio_format_mp3">MP3</string>
+    <string name="settings_audio_quality_title">Qualité / débit</string>
+    <string name="settings_audio_quality_original">Original</string>
+    <string name="settings_audio_desc_aac">Copie directe de itag 140 (128 kbps) ou réencodage AAC 128–256 kbps avec pochette, paroles et tags en .m4a.</string>
+    <string name="settings_audio_desc_mp3">Format hérité avec normalisation EBU R128 et tags ID3v2.3 (max. 192 kbps CBR).</string>
+    <string name="settings_backup_export_btn">Exporter la sauvegarde</string>
+    <string name="settings_backup_import_btn">Importer la sauvegarde</string>
+    <string name="settings_backup_exported_toast">Sauvegarde exportée (mot de passe SMB exclu).</string>
+    <string name="settings_backup_imported_toast">Sauvegarde restaurée (%1$d éléments d’historique).</string>
+    <string name="settings_backup_error_toast">Impossible de traiter la sauvegarde : %1$s</string>
+    <string name="settings_share_log_btn">Partager le journal de diagnostic</string>
+    <string name="settings_share_log_empty_toast">Aucune entrée dans le journal pour le moment.</string>
+    <string name="settings_share_log_title">Partager le journal Music Drop</string>
 </resources>

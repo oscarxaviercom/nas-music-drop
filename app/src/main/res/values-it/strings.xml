@@ -399,4 +399,19 @@
     <string name="update_check_http_error">GitHub ha restituito codice %1$d.</string>
     <string name="update_check_failed">Impossibile controllare gli aggiornamenti: %1$s</string>
     <string name="update_download_failed">Download aggiornamento non riuscito: %1$s</string>
+    <string name="settings_audio_format_title">Formato audio</string>
+    <string name="settings_audio_format_aac">AAC (.m4a, cons.)</string>
+    <string name="settings_audio_format_mp3">MP3</string>
+    <string name="settings_audio_quality_title">Qualità / bitrate</string>
+    <string name="settings_audio_quality_original">Originale</string>
+    <string name="settings_audio_desc_aac">Copia diretta di itag 140 (128 kbps) o ricodifica AAC 128–256 kbps con copertina, testo e tag in .m4a.</string>
+    <string name="settings_audio_desc_mp3">Formato legacy con normalizzazione EBU R128 e tag ID3v2.3 (max. 192 kbps CBR).</string>
+    <string name="settings_backup_export_btn">Esporta backup</string>
+    <string name="settings_backup_import_btn">Importa backup</string>
+    <string name="settings_backup_exported_toast">Backup esportato (password SMB esclusa).</string>
+    <string name="settings_backup_imported_toast">Backup ripristinato (%1$d elementi nella cronologia).</string>
+    <string name="settings_backup_error_toast">Impossibile elaborare il backup: %1$s</string>
+    <string name="settings_share_log_btn">Condividi log di diagnostica</string>
+    <string name="settings_share_log_empty_toast">Nessuna voce nel log al momento.</string>
+    <string name="settings_share_log_title">Condividi log di Music Drop</string>
 </resources>

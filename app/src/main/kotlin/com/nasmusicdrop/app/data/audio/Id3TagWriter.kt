@@ -23,7 +23,8 @@ object Id3TagWriter {
         val genre: String = "",
         val artworkUrl: String = "",
         val artworkBytes: ByteArray? = null,
-        val lyrics: String? = null
+        val lyrics: String? = null,
+        val sourceUrl: String = ""
     )
 
     /**
@@ -70,6 +71,12 @@ object Id3TagWriter {
         // Letras no sincronizadas (USLT)
         if (!tagData.lyrics.isNullOrBlank()) {
             writeLyricsFrame(framesStream, tagData.lyrics)
+        }
+        // URL de origen de descarga (WOAS + COMM)
+        if (tagData.sourceUrl.isNotBlank()) {
+            val cleanUrl = tagData.sourceUrl.trim()
+            writeUrlFrame(framesStream, "WOAS", cleanUrl)
+            writeCommentFrame(framesStream, cleanUrl)
         }
 
         val allFrames = framesStream.toByteArray()
@@ -225,6 +232,35 @@ object Id3TagWriter {
 
         val frameBytes = content.toByteArray()
         writeFrameHeader(out, "USLT", frameBytes.size)
+        out.write(frameBytes)
+    }
+
+    /**
+     * Escribe un frame URL estándar ID3v2.3 (ej. WOAS) sin byte de codificación (ISO-8859-1 puro)
+     */
+    private fun writeUrlFrame(out: ByteArrayOutputStream, frameId: String, url: String) {
+        val urlBytes = url.toByteArray(StandardCharsets.ISO_8859_1)
+        writeFrameHeader(out, frameId, urlBytes.size)
+        out.write(urlBytes)
+    }
+
+    /**
+     * Escribe el frame COMM de comentarios conforme a ID3v2.3
+     */
+    private fun writeCommentFrame(out: ByteArrayOutputStream, comment: String) {
+        val content = ByteArrayOutputStream()
+        content.write(1) // UTF-16 with BOM
+        content.write("eng".toByteArray(StandardCharsets.ISO_8859_1))
+        content.write(0xFF)
+        content.write(0xFE)
+        content.write(0)
+        content.write(0)
+        content.write(0xFF)
+        content.write(0xFE)
+        content.write(comment.toByteArray(StandardCharsets.UTF_16LE))
+
+        val frameBytes = content.toByteArray()
+        writeFrameHeader(out, "COMM", frameBytes.size)
         out.write(frameBytes)
     }
 

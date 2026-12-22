@@ -138,6 +138,7 @@ object Mp4TagWriter {
         addTextAtom("\u00A9day", tagData.year)
         addTextAtom("\u00A9gen", tagData.genre)
         addTextAtom("\u00A9lyr", tagData.lyrics)
+        addTextAtom("\u00A9cmt", tagData.sourceUrl.trim().takeIf { it.isNotEmpty() })
 
         if (tagData.trackNumber > 0) {
             val trknPayload = ByteArrayOutputStream().apply {
