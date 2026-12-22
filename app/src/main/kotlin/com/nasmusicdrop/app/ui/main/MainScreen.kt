@@ -47,6 +47,7 @@ fun MainScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -191,7 +192,7 @@ fun MainScreen(
                                 if (text.isNotBlank()) {
                                     inputUrlText = text
                                 } else {
-                                    onShowMessage(context.getString(R.string.main_clipboard_empty))
+                                    onShowMessage(resources.getString(R.string.main_clipboard_empty))
                                 }
                             }
                         ) {
@@ -414,7 +415,7 @@ fun MainScreen(
                         if (value == SwipeToDismissBoxValue.EndToStart && !isItemRunning) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             viewModel.removeQueueItem(item.id)
-                            onShowMessage(context.getString(R.string.main_removed_from_queue))
+                            onShowMessage(resources.getString(R.string.main_removed_from_queue))
                             true
                         } else {
                             false
@@ -462,7 +463,7 @@ fun MainScreen(
                         onRemove = {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             viewModel.removeQueueItem(item.id)
-                            onShowMessage(context.getString(R.string.main_removed_from_queue))
+                            onShowMessage(resources.getString(R.string.main_removed_from_queue))
                         },
                         onUpdateLyrics = { newLyrics, newSynced -> viewModel.updateQueueItemLyrics(item.id, newLyrics, newSynced) },
                         onSearchLyrics = { query -> viewModel.searchAlternativeLyrics(query) },

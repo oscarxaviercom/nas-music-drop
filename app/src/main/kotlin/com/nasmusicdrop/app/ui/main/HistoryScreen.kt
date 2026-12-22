@@ -41,6 +41,7 @@ fun HistoryScreen(
 ) {
     val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val history by viewModel.uploadHistory.collectAsState()
     var selectedItemForDetails by remember { mutableStateOf<UploadHistoryItem?>(null) }
     var selectedItemForLyrics by remember { mutableStateOf<UploadHistoryItem?>(null) }
@@ -275,8 +276,8 @@ fun HistoryScreen(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.requeueFromHistory(item) { ok ->
                     onShowMessage(
-                        if (ok) context.getString(R.string.history_requeued, item.title)
-                        else context.getString(R.string.history_requeue_not_found, item.title)
+                        if (ok) resources.getString(R.string.history_requeued, item.title)
+                        else resources.getString(R.string.history_requeue_not_found, item.title)
                     )
                 }
                 selectedItemForDetails = null
@@ -294,7 +295,7 @@ fun HistoryScreen(
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.deleteHistoryItem(item.id)
                 selectedItemForDetails = null
-                onShowMessage(context.getString(R.string.history_deleted_msg))
+                onShowMessage(resources.getString(R.string.history_deleted_msg))
             }
         )
     }
@@ -775,6 +776,7 @@ fun SongDetailsDialog(
 
                         val detailClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
                         val detailContext = androidx.compose.ui.platform.LocalContext.current
+                        val detailResources = androidx.compose.ui.platform.LocalResources.current
                         Text(
                             text = stringResource(R.string.history_remote_path_hint),
                             style = MaterialTheme.typography.bodySmall,
@@ -792,7 +794,7 @@ fun SongDetailsDialog(
                                 .fillMaxWidth()
                                 .clickable {
                                     detailClipboard.setText(androidx.compose.ui.text.AnnotatedString(item.remotePath))
-                                    android.widget.Toast.makeText(detailContext, detailContext.getString(R.string.history_path_copied), android.widget.Toast.LENGTH_SHORT).show()
+                                    android.widget.Toast.makeText(detailContext, detailResources.getString(R.string.history_path_copied), android.widget.Toast.LENGTH_SHORT).show()
                                 }
                         )
                         Spacer(modifier = Modifier.height(6.dp))

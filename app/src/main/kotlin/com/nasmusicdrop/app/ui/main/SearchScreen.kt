@@ -49,6 +49,7 @@ fun SearchScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
 
@@ -63,7 +64,7 @@ fun SearchScreen(
         if (granted) {
             viewModel.startAudioRecognition()
         } else {
-            onShowMessage(context.getString(R.string.search_mic_perm_required))
+            onShowMessage(resources.getString(R.string.search_mic_perm_required))
         }
     }
 
@@ -293,7 +294,7 @@ fun SearchScreen(
                     initialThumbnailUrl = track.thumbnailUrl
                 )
                 selectedItemForDownload = null
-                onShowMessage(context.getString(R.string.search_added_to_queue, track.cleanTitle))
+                onShowMessage(resources.getString(R.string.search_added_to_queue, track.cleanTitle))
             }
         )
     }
@@ -313,7 +314,7 @@ fun SearchScreen(
             onDownloadTrack = { track ->
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.enqueueRecognizedTrack(track)
-                onShowMessage(context.getString(R.string.search_finding_recognized, track.title))
+                onShowMessage(resources.getString(R.string.search_finding_recognized, track.title))
             }
         )
     }

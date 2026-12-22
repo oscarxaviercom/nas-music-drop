@@ -45,6 +45,7 @@ fun SettingsScreen(
     onShowMessage: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val resources = androidx.compose.ui.platform.LocalResources.current
     val currentConfig by viewModel.nasConfig.collectAsState()
     val isTesting by viewModel.isTestingConnection.collectAsState()
     val testResult by viewModel.connectionTestResult.collectAsState()
@@ -88,9 +89,9 @@ fun SettingsScreen(
                 context.contentResolver.openOutputStream(uri)?.use { out ->
                     out.write(viewModel.exportBackupJson().toByteArray(Charsets.UTF_8))
                 }
-                Toast.makeText(context, context.getString(R.string.settings_backup_exported_toast), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, resources.getString(R.string.settings_backup_exported_toast), Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                Toast.makeText(context, context.getString(R.string.settings_backup_error_toast, e.message ?: "error"), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, resources.getString(R.string.settings_backup_error_toast, e.message ?: "error"), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -103,12 +104,12 @@ fun SettingsScreen(
                 val json = context.contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() } ?: ""
                 val res = viewModel.importBackupJson(json)
                 if (res.success) {
-                    Toast.makeText(context, context.getString(R.string.settings_backup_imported_toast, res.historyCount), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, resources.getString(R.string.settings_backup_imported_toast, res.historyCount), Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(context, context.getString(R.string.settings_backup_error_toast, res.error ?: "invalid"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, resources.getString(R.string.settings_backup_error_toast, res.error ?: "invalid"), Toast.LENGTH_LONG).show()
                 }
             } catch (e: Exception) {
-                Toast.makeText(context, context.getString(R.string.settings_backup_error_toast, e.message ?: "error"), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, resources.getString(R.string.settings_backup_error_toast, e.message ?: "error"), Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -454,7 +455,7 @@ fun SettingsScreen(
                                 Button(
                                     onClick = {
                                         autoSave()
-                                        onShowMessage(context.getString(R.string.settings_nas_saved_toast))
+                                        onShowMessage(resources.getString(R.string.settings_nas_saved_toast))
                                     },
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
@@ -799,7 +800,7 @@ fun SettingsScreen(
             Button(
                 onClick = {
                     autoSave()
-                    onShowMessage(context.getString(R.string.settings_saved_msg))
+                    onShowMessage(resources.getString(R.string.settings_saved_msg))
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -819,7 +820,7 @@ fun SettingsScreen(
                     viewModel.clearAppCache { freed ->
                         cacheBytes = viewModel.getCacheSizeBytes()
                         val freedMb = String.format(java.util.Locale.US, "%.1f MB", freed / (1024.0 * 1024.0))
-                        onShowMessage(context.getString(R.string.settings_cache_cleared, freedMb))
+                        onShowMessage(resources.getString(R.string.settings_cache_cleared, freedMb))
                     }
                 },
                 modifier = Modifier
@@ -894,7 +895,7 @@ fun SettingsScreen(
                             onClick = {
                                 viewModel.clearHistory()
                                 showClearHistoryDialog = false
-                                Toast.makeText(context, context.getString(R.string.settings_history_cleared_toast), Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, resources.getString(R.string.settings_history_cleared_toast), Toast.LENGTH_SHORT).show()
                             }
                         ) {
                             Text(stringResource(R.string.settings_clear_btn), color = MaterialTheme.colorScheme.error)
@@ -984,10 +985,10 @@ fun SettingsScreen(
                     val shareIntent = com.nasmusicdrop.app.data.AppLog.buildShareIntent(context)
                     if (shareIntent != null) {
                         context.startActivity(
-                            Intent.createChooser(shareIntent, context.getString(R.string.settings_share_log_title))
+                            Intent.createChooser(shareIntent, resources.getString(R.string.settings_share_log_title))
                         )
                     } else {
-                        Toast.makeText(context, context.getString(R.string.settings_share_log_empty_toast), Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, resources.getString(R.string.settings_share_log_empty_toast), Toast.LENGTH_SHORT).show()
                     }
                 },
                 modifier = Modifier
