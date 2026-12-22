@@ -54,9 +54,15 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
     val isQueuePaused: StateFlow<Boolean> = _isQueuePaused.asStateFlow()
 
     private val queueMutex = Mutex()
-    private val postProcessMutex = Mutex()
+    // Pipeline de post-procesado: codificar/etiquetar (CPU) de una en una y subir (red) de una en una,
+    // pero la subida de una canción se solapa con la codificación de la siguiente.
+    private val encodeMutex = Mutex()
+    private val uploadMutex = Mutex()
+    // Máx. elementos ya descargados esperando/ejecutando codificación o subida (acota el disco temporal)
+    private val postStageSlots = Semaphore(2)
+    private val postJobs = ConcurrentHashMap.newKeySet<Job>()
+    private val progressThrottle = ProgressThrottle()
     private var isQueueWorkerRunning = false
-    private var activePostProcessJob: Job? = null
     private val activeJobMap = ConcurrentHashMap<String, Job>()
     private val forceOverwriteItems = ConcurrentHashMap.newKeySet<String>()
     private val queueFile = File(appContext.filesDir, "queue_state.json")
@@ -87,8 +93,8 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
         networkCallback = null
         activeJobMap.values.forEach { it.cancel() }
         activeJobMap.clear()
-        activePostProcessJob?.cancel()
-        activePostProcessJob = null
+        postJobs.forEach { it.cancel() }
+        postJobs.clear()
         scope.cancel()
     }
 
@@ -137,11 +143,9 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
 
     private fun observeQueueForPersistence() {
         scope.launch {
-            var lastSignature = ""
+            var lastSignature = Long.MIN_VALUE
             _queueList.collect { list ->
-                val sig = list.joinToString("|") {
-                    "${it.id}:${it.status}:${it.videoId}:${it.title}:${it.artist}:${it.album}:${it.errorMessage}:${it.lyrics?.hashCode()}:${it.isUserEdited}:${it.isLyricsUserEdited}:${it.startTimeSeconds}:${it.endTimeSeconds}"
-                }
+                val sig = queuePersistenceSignature(list)
                 if (sig != lastSignature) {
                     lastSignature = sig
                     saveQueueToDisk(list)
@@ -431,7 +435,7 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                         }
                     }
                 }
-                activePostProcessJob?.join()
+                postJobs.toList().joinAll()
             } finally {
                 queueMutex.withLock {
                     isQueueWorkerRunning = false
@@ -640,20 +644,25 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                     }
                 }
 
-                // Esperar a que termine el post-procesado anterior (pipeline de 2 etapas acotado, thread-safe con descargas concurrentes)
-                postProcessMutex.withLock {
-                    activePostProcessJob?.join()
+                // Pipeline: hueco de post-procesado (acotado) -> codificar/etiquetar (1 a la vez) -> subir (1 a la vez).
+                // Mutex y Semaphore de kotlinx son justos (FIFO): se conserva el orden de la cola.
+                postStageSlots.acquire()
+                val rawFileForPost: File = tempRawFile ?: run {
+                    postStageSlots.release()
+                    throw IllegalStateException("Archivo temporal de audio no disponible")
+                }
+                tempRawFile = null // La responsabilidad de limpiar pasa al job de post-procesado
 
-                    val rawFileForPost = tempRawFile
-                        ?: throw IllegalStateException("Archivo temporal de audio no disponible")
-                    tempRawFile = null // La responsabilidad de limpiar pasa al job de post-procesado
-
-                    val postJob = Job(scope.coroutineContext[Job])
-                    activeJobMap[itemId] = postJob
-                    activePostProcessJob = scope.launch(postJob) {
+                val postJob = Job(scope.coroutineContext[Job])
+                activeJobMap[itemId] = postJob
+                val runningPost = scope.launch(postJob) {
                     var normOut: File? = null
                     var tagOut: File? = null
+                    var encodeLocked = false
+                    var uploadLocked = false
                     try {
+                        encodeMutex.lock()
+                        encodeLocked = true
                         val currentItemForTime = _queueList.value.firstOrNull { it.id == itemId }
                         val startSec = currentItemForTime?.startTimeSeconds ?: 0L
                         val endSec = currentItemForTime?.endTimeSeconds ?: 0L
@@ -745,33 +754,6 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                             outputOrigLufs = aacRes.originalLufs
                             outputTargetLufs = aacRes.targetLufs
                             outputGainDb = aacRes.measuredGainDb
-                        } else if (requestedFormat == "FLAC") {
-                            updateItemStatus(itemId, QueueStatus.NORMALIZING, 75, "Normalizando y codificando a FLAC Lossless...")
-                            val flacRes = com.nasmusicdrop.app.data.audio.FlacEncoder.processAndNormalizeToFlac(
-                                context = appContext,
-                                inputFile = rawFileForPost,
-                                startTimeSeconds = startSec,
-                                endTimeSeconds = endSec,
-                                normalize = config.normalizeVolume,
-                                targetLufs = config.targetLufs
-                            ) { pct, msg ->
-                                updateItemProgress(itemId, pct, msg)
-                            }
-                            if (!flacRes.success || flacRes.outputFile == null) {
-                                markItemFailed(itemId, flacRes.error ?: appContext.getString(com.nasmusicdrop.app.R.string.queue_norm_error))
-                                return@launch
-                            }
-                            normOut = flacRes.outputFile
-                            updateItemStatus(itemId, QueueStatus.UPLOADING, 90, appContext.getString(com.nasmusicdrop.app.R.string.queue_tagging))
-                            tagOut = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(normOut, tagDataToWrite, "flac")
-                            finalFileToStore = tagOut
-                            outputExtension = "flac"
-                            outputMimeType = "audio/flac"
-                            outputFormatLabel = "FLAC"
-                            outputBitrateKbps = flacRes.bitrateKbps
-                            outputOrigLufs = flacRes.originalLufs
-                            outputTargetLufs = flacRes.targetLufs
-                            outputGainDb = flacRes.measuredGainDb
                         } else {
                             val mp3Bitrate = if (requestedBitrate in 64..192) requestedBitrate else 192
                             val statusNormMsg = when {
@@ -832,6 +814,13 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                             outputTargetLufs = normRes.targetLufs
                             outputGainDb = normRes.measuredGainDb
                         }
+
+                        // Fin de la etapa de CPU: liberar el codificador para la siguiente canción y
+                        // pasar a la etapa de red (una subida a la vez, sin pisar escrituras al mismo destino)
+                        encodeMutex.unlock()
+                        encodeLocked = false
+                        uploadMutex.lock()
+                        uploadLocked = true
 
                         // 5. Guardar en destino: Almacenamiento Local o SMB NAS
                         val saveSuccess: Boolean
@@ -949,12 +938,22 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
                     } catch (e: Exception) {
                         markItemFailed(itemId, formatGeneralError(e))
                     } finally {
+                        if (encodeLocked) encodeMutex.unlock()
+                        if (uploadLocked) uploadMutex.unlock()
                         activeJobMap.remove(itemId)
                         try { rawFileForPost.delete() } catch (_: Exception) {}
                         try { normOut?.delete() } catch (_: Exception) {}
                         try { tagOut?.delete() } catch (_: Exception) {}
                     }
                 }
+                postJobs.add(runningPost)
+                // Se ejecuta siempre, incluso si el job se cancela antes de arrancar: libera hueco y temporales
+                runningPost.invokeOnCompletion {
+                    postJobs.remove(runningPost)
+                    postStageSlots.release()
+                    try { rawFileForPost.delete() } catch (_: Exception) {}
+                    progressThrottle.clear(itemId)
+                    postJob.complete()
                 }
             }
 
@@ -976,21 +975,22 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
     }
 
     private fun updateItemStatus(itemId: String, status: QueueStatus, percent: Int, text: String) {
+        progressThrottle.reset(itemId, percent, text)
         _queueList.update { list ->
-            list.map {
-                if (it.id == itemId) {
-                    it.copy(status = status, progressPercent = percent, progressStatusText = text)
-                } else it
+            val idx = list.indexOfFirst { it.id == itemId }
+            if (idx < 0) list else list.toMutableList().also {
+                it[idx] = list[idx].copy(status = status, progressPercent = percent, progressStatusText = text)
             }
         }
     }
 
     private fun updateItemProgress(itemId: String, percent: Int, text: String) {
+        // Descartar actualizaciones que no cambian nada visible o llegan demasiado seguidas
+        if (!progressThrottle.shouldEmit(itemId, percent, text)) return
         _queueList.update { list ->
-            list.map {
-                if (it.id == itemId) {
-                    it.copy(progressPercent = percent, progressStatusText = text)
-                } else it
+            val idx = list.indexOfFirst { it.id == itemId }
+            if (idx < 0) list else list.toMutableList().also {
+                it[idx] = list[idx].copy(progressPercent = percent, progressStatusText = text)
             }
         }
     }
@@ -1146,16 +1146,16 @@ class DownloadQueueManager private constructor(private val appContext: Context) 
     }
 
     private fun markItemFailed(itemId: String, error: String) {
+        progressThrottle.clear(itemId)
         _queueList.update { list ->
-            list.map {
-                if (it.id == itemId) {
-                    it.copy(
-                        status = QueueStatus.FAILED,
-                        progressPercent = 0,
-                        progressStatusText = "Error",
-                        errorMessage = error
-                    )
-                } else it
+            val idx = list.indexOfFirst { it.id == itemId }
+            if (idx < 0) list else list.toMutableList().also {
+                it[idx] = list[idx].copy(
+                    status = QueueStatus.FAILED,
+                    progressPercent = 0,
+                    progressStatusText = "Error",
+                    errorMessage = error
+                )
             }
         }
     }

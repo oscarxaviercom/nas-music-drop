@@ -104,7 +104,7 @@ data class UploadHistoryItem(
 
 fun sanitizeAudioFormat(format: String?): String {
     return when (format?.uppercase()) {
-        "AAC", "FLAC", "MP3" -> format.uppercase()
+        "MP3" -> "MP3"
         else -> "AAC"
     }
 }
@@ -113,7 +113,6 @@ fun sanitizeAudioFormat(format: String?): String {
  * Normaliza y valida el bitrate guardado en preferencias eliminando cualquier valor heredado > 192 (como 320 kbps) en MP3.
  * - MP3: 128 / 160 / 192 kbps (máx. 192 kbps).
  * - AAC: 0 = Original, o 128 / 160 / 192 / 256 kbps.
- * - FLAC: 0 = Lossless / Sin pérdida.
  */
 fun sanitizeBitrateForFormat(format: String, bitrateKbps: Int): Int {
     return when (sanitizeAudioFormat(format)) {
@@ -122,12 +121,10 @@ fun sanitizeBitrateForFormat(format: String, bitrateKbps: Int): Int {
             in 64..192 -> bitrateKbps
             else -> 192
         }
-        "AAC" -> when (bitrateKbps) {
+        else -> when (bitrateKbps) {
             0, 128, 160, 192, 256 -> bitrateKbps
             else -> 0
         }
-        "FLAC" -> 0
-        else -> 0
     }
 }
 
@@ -142,8 +139,8 @@ data class NasConfig(
     val baseAudioPath: String = "Audio",
     val normalizeVolume: Boolean = true,
     val targetLufs: Double = -14.0,
-    val audioFormat: String = "AAC", // "AAC" (.m4a, recomendado), "FLAC", "MP3" (heredada)
-    val bitrateKbps: Int = 0, // 0 = Original/Sin recodificar (AAC) / Lossless (FLAC); máx 192 kbps (MP3)
+    val audioFormat: String = "AAC", // "AAC" (.m4a, recomendado) o "MP3" (heredada)
+    val bitrateKbps: Int = 0, // 0 = Original/Sin recodificar (AAC); máx 192 kbps (MP3)
     val autoSelectBestIp: Boolean = true,
     val checkDuplicates: Boolean = true,
     val saveFolderCoverJpg: Boolean = false,

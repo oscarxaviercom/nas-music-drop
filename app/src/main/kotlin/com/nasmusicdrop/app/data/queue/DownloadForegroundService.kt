@@ -41,6 +41,15 @@ class DownloadForegroundService : Service() {
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private lateinit var notificationManager: NotificationManager
+    // Icono decodificado una sola vez (antes se decodificaba en cada actualización de la notificación)
+    private val appIconBmp: android.graphics.Bitmap? by lazy {
+        try {
+            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        } catch (_: Exception) {
+            null
+        }
+    }
+    private var lastNotificationKey: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -68,6 +77,7 @@ class DownloadForegroundService : Service() {
                 }
 
                 if (activeItems.isEmpty()) {
+                    lastNotificationKey = null
                     if (hasProcessedAny && list.isNotEmpty()) {
                         val completedCount = list.count { it.status == QueueStatus.COMPLETED }
                         val failedCount = list.count { it.status == QueueStatus.FAILED }
@@ -94,13 +104,21 @@ class DownloadForegroundService : Service() {
                     val currentItem = activeItems.firstOrNull { it.status != QueueStatus.QUEUED } ?: activeItems.first()
                     val total = list.size
                     val completed = list.count { it.status == QueueStatus.COMPLETED }
-                    val notification = buildNotification(
-                        title = "${currentItem.artist} - ${currentItem.title}",
-                        content = getString(R.string.notif_progress_content, currentItem.progressStatusText, completed, total),
-                        progress = currentItem.progressPercent,
-                        isIndeterminate = currentItem.status == QueueStatus.ANALYZING || currentItem.status == QueueStatus.QUEUED
-                    )
-                    notificationManager.notify(NOTIFICATION_ID, notification)
+                    val title = "${currentItem.artist} - ${currentItem.title}"
+                    val content = getString(R.string.notif_progress_content, currentItem.progressStatusText, completed, total)
+                    val indeterminate = currentItem.status == QueueStatus.ANALYZING || currentItem.status == QueueStatus.QUEUED
+                    val key = "$title|$content|${currentItem.progressPercent}|$indeterminate"
+                    // No renotificar si nada visible ha cambiado
+                    if (key != lastNotificationKey) {
+                        lastNotificationKey = key
+                        val notification = buildNotification(
+                            title = title,
+                            content = content,
+                            progress = currentItem.progressPercent,
+                            isIndeterminate = indeterminate
+                        )
+                        notificationManager.notify(NOTIFICATION_ID, notification)
+                    }
                 }
             }
         }
@@ -145,11 +163,7 @@ class DownloadForegroundService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val appIconBmp = try {
-            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-        } catch (_: Exception) {
-            null
-        }
+        val appIconBmp = this.appIconBmp
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(title)
@@ -182,11 +196,7 @@ class DownloadForegroundService : Service() {
                 Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            val appIconBmp = try {
-                BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
-            } catch (_: Exception) {
-                null
-            }
+            val appIconBmp = this.appIconBmp
             val summaryNotification = NotificationCompat.Builder(this, CHANNEL_ID)
                 .setContentTitle(title)
                 .setContentText(content)

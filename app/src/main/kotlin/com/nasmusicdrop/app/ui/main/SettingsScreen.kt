@@ -656,7 +656,6 @@ fun SettingsScreen(
                 ) {
                     listOf(
                         "AAC" to "AAC (.m4a, rec.)",
-                        "FLAC" to "FLAC",
                         "MP3" to "MP3"
                     ).forEach { (fmt, label) ->
                         FilterChip(
@@ -674,7 +673,6 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 val currentQualitySummary = when (audioFormat) {
-                    "FLAC" -> "FLAC · Lossless (16-bit PCM)"
                     "AAC" -> if (bitrateKbps == 0) "AAC (.m4a) · Original" else "AAC (.m4a) · $bitrateKbps kbps"
                     else -> "MP3 · $bitrateKbps kbps CBR"
                 }
@@ -719,7 +717,6 @@ fun SettingsScreen(
                 Text(
                     text = when (audioFormat) {
                         "AAC" -> "Copia directa de itag 140 (128 kbps) o recodificación AAC 128–256 kbps con carátula y etiquetas en .m4a."
-                        "FLAC" -> "Codificación Lossless 16-bit (.flac) con carátula y etiquetas Vorbis."
                         else -> "Formato heredado con normalización EBU R128 y etiquetas ID3v2.3 (máx. 192 kbps)."
                     },
                     style = MaterialTheme.typography.bodySmall,

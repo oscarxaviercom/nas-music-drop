@@ -13,8 +13,8 @@ android {
     applicationId = "com.nasmusicdrop.app"
     minSdk = 26
     targetSdk = 35
-    versionCode = 60
-    versionName = "2.5.4"
+    versionCode = 61
+    versionName = "2.5.5"
   }
 
   signingConfigs {
@@ -44,7 +44,8 @@ android {
 
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       val ksFile = file("${rootDir}/musicdrop.keystore")
       if (ksFile.exists()) {
         signingConfig = signingConfigs.getByName("release")
@@ -92,7 +93,7 @@ dependencies {
 
   // Compose
   implementation(libs.androidx.compose.ui)
-  implementation(libs.androidx.compose.ui.tooling.preview)
+  debugImplementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation("androidx.compose.material:material-icons-extended")
   debugImplementation(libs.androidx.compose.ui.tooling)

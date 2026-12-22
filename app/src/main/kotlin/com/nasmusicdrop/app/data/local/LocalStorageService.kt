@@ -70,6 +70,50 @@ object LocalStorageService {
         }
     }
 
+    private data class IndexedTrack(val relativePath: String, val folderName: String, val fileName: String)
+    private data class LocalLibraryIndex(val builtAtMs: Long, val tracks: List<IndexedTrack>)
+
+    private const val LOCAL_INDEX_TTL_MS = 30_000L
+    @Volatile
+    private var cachedIndex: LocalLibraryIndex? = null
+
+    fun invalidateLocalIndex() {
+        cachedIndex = null
+    }
+
+    private fun getOrBuildLocalIndex(musicDir: File): LocalLibraryIndex {
+        val existing = cachedIndex
+        val now = System.currentTimeMillis()
+        if (existing != null && now - existing.builtAtMs < LOCAL_INDEX_TTL_MS) {
+            return existing
+        }
+        val audioExts = setOf("m4a", "aac", "flac", "mp3")
+        val tracks = mutableListOf<IndexedTrack>()
+        val rootEntries = musicDir.listFiles() ?: emptyArray()
+        for (entry in rootEntries) {
+            if (entry.isFile && entry.length() > 0 && entry.extension.lowercase() in audioExts) {
+                tracks.add(IndexedTrack("Music/${entry.name}", "", entry.name))
+            } else if (entry.isDirectory) {
+                val artistChildren = entry.listFiles() ?: continue
+                for (child in artistChildren) {
+                    if (child.isFile && child.length() > 0 && child.extension.lowercase() in audioExts) {
+                        tracks.add(IndexedTrack("Music/${entry.name}/${child.name}", entry.name, child.name))
+                    } else if (child.isDirectory) {
+                        val albumChildren = child.listFiles() ?: continue
+                        for (sub in albumChildren) {
+                            if (sub.isFile && sub.length() > 0 && sub.extension.lowercase() in audioExts) {
+                                tracks.add(IndexedTrack("Music/${entry.name}/${child.name}/${sub.name}", entry.name, sub.name))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val built = LocalLibraryIndex(now, tracks)
+        cachedIndex = built
+        return built
+    }
+
     suspend fun checkTrackExistsLocally(
         context: Context,
         artistName: String,
@@ -84,9 +128,9 @@ object LocalStorageService {
 
         try {
             val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-
             val audioExts = listOf("m4a", "aac", "flac", "mp3")
-            val candidateArtistDirs = linkedSetOf<File>()
+
+            // 1. Comprobación directa rápida por ruta esperada
             for (artist in artistVariants) {
                 val safeArtist = sanitizeFilename(artist)
                 val subPath = getRelativeDirectory(artist, albumName, organizeByAlbum, folderStructure)
@@ -98,49 +142,27 @@ object LocalStorageService {
                         return@withContext if (subPath.isEmpty()) "Music/$targetFilename" else "Music/$subPath/$targetFilename"
                     }
                 }
-                candidateArtistDirs.add(File(musicDir, safeArtist))
             }
 
-            // Buscar también archivos sueltos en la carpeta raíz Music/ (ej. modo "Sin carpetas")
-            val rootEntries = getMusicRootEntries(musicDir)
-            rootEntries.forEach { entry ->
-                if (entry.isFile && entry.length() > 0 &&
-                    com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesFilenameMatchTitle(entry.name, trackTitle) &&
-                    com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesArtistFolderMatch(entry.name, artistName)
-                ) {
-                    return@withContext "Music/${entry.name}"
-                }
-            }
-
-            // Buscar también carpetas de artista en Music con coincidencia flexible (ej. "fun ft. Janelle Monáe")
-            rootEntries.forEach { dir ->
-                if (dir.isDirectory && com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesArtistFolderMatch(dir.name, artistName)) {
-                    candidateArtistDirs.add(dir)
-                }
-            }
-
-            // Escanear carpetas de artista candidatas y sus subcarpetas (álbumes)
-            for (artistDir in candidateArtistDirs) {
-                if (artistDir.exists() && artistDir.isDirectory) {
-                    artistDir.listFiles()?.forEach { child ->
-                        if (child.isFile && child.length() > 0 &&
-                            com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesFilenameMatchTitle(child.name, trackTitle)
-                        ) {
-                            return@withContext "Music/${artistDir.name}/${child.name}"
-                        } else if (child.isDirectory) {
-                            child.listFiles()?.forEach { subFile ->
-                                if (subFile.isFile && subFile.length() > 0 &&
-                                    com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesFilenameMatchTitle(subFile.name, trackTitle)
-                                ) {
-                                    return@withContext "Music/${artistDir.name}/${child.name}/${subFile.name}"
-                                }
-                            }
-                        }
+            // 2. Búsqueda sobre el índice cacheado de la biblioteca local (evita re-escanear en cada canción de una lista)
+            val index = getOrBuildLocalIndex(musicDir)
+            for (t in index.tracks) {
+                if (t.folderName.isEmpty()) {
+                    if (com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesFilenameMatchTitle(t.fileName, trackTitle) &&
+                        com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesArtistFolderMatch(t.fileName, artistName)
+                    ) {
+                        return@withContext t.relativePath
+                    }
+                } else {
+                    if (com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesArtistFolderMatch(t.folderName, artistName) &&
+                        com.nasmusicdrop.app.data.repository.DuplicateMatcher.doesFilenameMatchTitle(t.fileName, trackTitle)
+                    ) {
+                        return@withContext t.relativePath
                     }
                 }
             }
 
-            // 2. Comprobar mediante MediaStore
+            // 3. Fallback puntual a MediaStore solo si el índice no encontró coincidencia
             val primarySafeArtist = sanitizeFilename(artistVariants.firstOrNull() ?: artistName)
             val targetFilenames = audioExts.map { ext -> "$primarySafeArtist - $safeTitle.$ext" }
             val projection = arrayOf(
@@ -190,6 +212,7 @@ object LocalStorageService {
         val targetFilename = if (fileNameFormat == "TITLE_ONLY") "$safeTitle.$cleanExt" else "$safeArtist - $safeTitle.$cleanExt"
         val relativeDir = getRelativeDirectory(artistName, albumName, organizeByAlbum, folderStructure)
         val displayPath = "$relativeDir/$targetFilename"
+        invalidateLocalIndex()
 
         try {
             onProgress(95, "Guardando en $displayPath...")
@@ -365,6 +388,7 @@ object LocalStorageService {
                 file.delete()
                 cleanupEmptyParentDirs(file.parentFile, musicDir)
             }
+            invalidateLocalIndex()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val lastSlash = rel.lastIndexOf('/')
                 val displayName = if (lastSlash >= 0) rel.substring(lastSlash + 1) else rel

@@ -52,29 +52,11 @@ class CoreLogicTest {
 
     @Test
     fun audioFormatAndBitrateSanitization() {
-        assertEquals("FLAC", com.nasmusicdrop.app.data.model.sanitizeAudioFormat("flac"))
+        assertEquals("AAC", com.nasmusicdrop.app.data.model.sanitizeAudioFormat("flac"))
         assertEquals("AAC", com.nasmusicdrop.app.data.model.sanitizeAudioFormat("unknown"))
         assertEquals("AAC", com.nasmusicdrop.app.data.model.sanitizeAudioFormat("OPUS"))
-        assertEquals(0, com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat("FLAC", 192))
         assertEquals(256, com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat("AAC", 256))
         assertEquals(192, com.nasmusicdrop.app.data.model.sanitizeBitrateForFormat("MP3", 320))
-    }
-
-    @Test
-    fun flacFrameStartsWithSyncCode() {
-        val left = ShortArray(4096) { (it % 1000).toShort() }
-        val right = ShortArray(4096) { ((it * 2) % 1000).toShort() }
-        val frame = com.nasmusicdrop.app.data.audio.FlacEncoder.encodeVerbatimFlacFrame(
-            frameNumber = 0L,
-            blockSize = 4096,
-            sampleRate = 44100,
-            channels = 2,
-            left = left,
-            right = right
-        )
-        assertEquals(0xFF.toByte(), frame[0])
-        assertEquals(0xF8.toByte(), frame[1])
-        assertTrue(frame.size > 4096 * 4)
     }
 
     @Test

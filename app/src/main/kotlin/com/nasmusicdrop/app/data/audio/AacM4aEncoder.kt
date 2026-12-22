@@ -100,6 +100,7 @@ object AacM4aEncoder {
             var outputEos = false
             var sumSq = 0.0
             var totalSamples = 0L
+            val loudnessMeter = LoudnessMeter(sampleRate, channelCount)
 
             java.io.BufferedOutputStream(rawPcmFile.outputStream(), 65536).use { pcmOut ->
                 while (!outputEos) {
@@ -130,13 +131,8 @@ object AacM4aEncoder {
                             outBuf.position(bufferInfo.offset)
                             outBuf.get(chunk)
                             pcmOut.write(chunk)
-
-                            val shorts = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                            while (shorts.hasRemaining()) {
-                                val s = shorts.get().toDouble() / 32768.0
-                                sumSq += s * s
-                                totalSamples++
-                            }
+                            loudnessMeter.processPcm16(chunk, chunk.size)
+                            totalSamples += (chunk.size / 2)
                         }
                         decoder.releaseOutputBuffer(outIdx, false)
                         if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
@@ -154,8 +150,7 @@ object AacM4aEncoder {
             try { decoder.release() } catch (_: Exception) {}
             decoder = null
 
-            val rms = if (totalSamples > 0) sqrt(sumSq / totalSamples) else 0.0
-            val measuredDb = if (rms > 1e-6) (20.0 * log10(rms) + 3.0) else -14.0
+            val measuredDb = loudnessMeter.computeIntegratedLufs()
             val gainDb = if (normalize) (targetLufs - measuredDb).coerceIn(-18.0, 14.0) else 0.0
             val gainMul = 10.0.pow(gainDb / 20.0)
 
@@ -199,7 +194,7 @@ object AacM4aEncoder {
                                     val sb = ByteBuffer.wrap(readBuf, 0, read).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                                     val outShorts = ShortArray(sampleCount)
                                     for (i in 0 until sampleCount) {
-                                        outShorts[i] = (sb.get() * gainMul).roundToInt().coerceIn(-32767, 32767).toShort()
+                                        outShorts[i] = LoudnessMeter.applyGainAndLimitSample(sb.get(), gainMul)
                                     }
                                     val outBytes = ByteArray(sampleCount * 2)
                                     ByteBuffer.wrap(outBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(outShorts)

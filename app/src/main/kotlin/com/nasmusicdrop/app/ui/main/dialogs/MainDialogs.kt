@@ -1337,7 +1337,6 @@ fun AudioFormatConfigDialog(
                 ) {
                     listOf(
                         "AAC" to "AAC (.m4a)",
-                        "FLAC" to "FLAC",
                         "MP3" to "MP3"
                     ).forEach { (fmt, label) ->
                         FilterChip(
@@ -1365,14 +1364,6 @@ fun AudioFormatConfigDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     when (selectedFormat) {
-                        "FLAC" -> {
-                            FilterChip(
-                                selected = true,
-                                enabled = !isProcessing,
-                                onClick = { selectedBitrate = 0 },
-                                label = { Text("Lossless (16-bit PCM)") }
-                            )
-                        }
                         "AAC" -> {
                             listOf(
                                 0 to "Original",
@@ -1405,7 +1396,6 @@ fun AudioFormatConfigDialog(
                 Text(
                     text = when (selectedFormat) {
                         "AAC" -> if (selectedBitrate == 0) "Copia directa de itag 140 (128 kbps) sin recodificar." else "Codificación AAC-LC nativa a $selectedBitrate kbps (.m4a) con normalización."
-                        "FLAC" -> "Audio sin pérdida (.flac 16-bit) compatible con carátula y etiquetas Vorbis."
                         else -> "MP3 CBR a $selectedBitrate kbps (LAME) con normalización EBU R128 y tags ID3v2.3."
                     },
                     style = MaterialTheme.typography.bodySmall,

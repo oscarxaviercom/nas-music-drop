@@ -12,6 +12,8 @@ import com.nasmusicdrop.app.data.repository.NasSettingsRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -374,42 +376,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var failedCount = 0
 
             val app = getApplication<Application>()
-            for ((index, track) in selectedTracks.withIndex()) {
-                _externalBatchProgress.value = app.getString(R.string.vm_locating_yt_batch, index + 1, total, track.title)
+            val semaphore = kotlinx.coroutines.sync.Semaphore(2)
+            val completed = java.util.concurrent.atomic.AtomicInteger(0)
+            val okCounter = java.util.concurrent.atomic.AtomicInteger(0)
+            val failCounter = java.util.concurrent.atomic.AtomicInteger(0)
+            val rateLimited = java.util.concurrent.atomic.AtomicBoolean(false)
+            val matchCache = java.util.concurrent.ConcurrentHashMap<String, YouTubeMatchResult>()
 
-                val match = ExternalPlatformManager.searchBestYouTubeMatch(track, toleranceSec)
-                when (match) {
-                    is YouTubeMatchResult.Success -> {
-                        successCount++
-                        queueManager.enqueue(
-                            rawUrl = "https://youtu.be/${match.videoId}",
-                            initialTitle = track.title,
-                            initialArtist = track.artist,
-                            initialAlbum = track.album,
-                            initialThumbnailUrl = track.coverUrl.ifBlank { match.matchedItem.thumbnailUrl },
-                            isExternalResolved = true
-                        )
-                    }
-                    is YouTubeMatchResult.Failure -> {
-                        failedCount++
-                        queueManager.enqueue(
-                            rawUrl = "https://open.spotify.com",
-                            initialTitle = track.title,
-                            initialArtist = track.artist,
-                            initialAlbum = track.album,
-                            initialThumbnailUrl = track.coverUrl,
-                            isExternalResolved = true,
-                            initialStatus = QueueStatus.FAILED,
-                            initialErrorMessage = match.reason
-                        )
-                    }
-                }
+            kotlinx.coroutines.coroutineScope {
+                selectedTracks.map { track ->
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        semaphore.acquire()
+                        try {
+                            val idx = completed.incrementAndGet()
+                            _externalBatchProgress.value = app.getString(R.string.vm_locating_yt_batch, idx, total, track.title)
 
-                // Pausa preventiva de 700 ms entre peticiones para evitar bloqueos
-                if (index < total - 1) {
-                    kotlinx.coroutines.delay(700)
-                }
+                            val key = "${track.artist.lowercase().trim()}|${track.title.lowercase().trim()}"
+                            val match = matchCache[key] ?: ExternalPlatformManager.searchBestYouTubeMatch(track, toleranceSec).also { res ->
+                                if (res is YouTubeMatchResult.Success) {
+                                    matchCache[key] = res
+                                } else if (res is YouTubeMatchResult.Failure && res.reason.contains("429")) {
+                                    rateLimited.set(true)
+                                }
+                            }
+
+                            when (match) {
+                                is YouTubeMatchResult.Success -> {
+                                    okCounter.incrementAndGet()
+                                    queueManager.enqueue(
+                                        rawUrl = "https://youtu.be/${match.videoId}",
+                                        initialTitle = track.title,
+                                        initialArtist = track.artist,
+                                        initialAlbum = track.album,
+                                        initialThumbnailUrl = track.coverUrl.ifBlank { match.matchedItem.thumbnailUrl },
+                                        isExternalResolved = true
+                                    )
+                                }
+                                is YouTubeMatchResult.Failure -> {
+                                    failCounter.incrementAndGet()
+                                    queueManager.enqueue(
+                                        rawUrl = "https://open.spotify.com",
+                                        initialTitle = track.title,
+                                        initialArtist = track.artist,
+                                        initialAlbum = track.album,
+                                        initialThumbnailUrl = track.coverUrl,
+                                        isExternalResolved = true,
+                                        initialStatus = QueueStatus.FAILED,
+                                        initialErrorMessage = match.reason
+                                    )
+                                }
+                            }
+
+                            // Ritmo prudente: 250 ms normalmente; frena a 1000 ms si se detecta 429
+                            kotlinx.coroutines.delay(if (rateLimited.get()) 1000L else 250L)
+                        } finally {
+                            semaphore.release()
+                        }
+                    }
+                }.awaitAll()
             }
+            successCount = okCounter.get()
+            failedCount = failCounter.get()
 
             _isResolvingExternal.value = false
             _externalBatchProgress.value = null
@@ -608,13 +635,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val currentExt = item.remotePath.substringAfterLast('.', "").lowercase().ifBlank {
                     when (item.audioFormat.uppercase()) {
                         "AAC" -> "m4a"
-                        "FLAC" -> "flac"
                         else -> "mp3"
                     }
                 }
                 val currentMime = when (currentExt) {
                     "m4a", "aac" -> "audio/mp4"
-                    "flac" -> "audio/flac"
                     else -> "audio/mpeg"
                 }
                 val sourceFile: java.io.File? = if (isLocal) {
@@ -826,27 +851,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 var outGainDb = item.appliedGainDb
 
                 when (fmt) {
-                    "FLAC" -> {
-                        val res = com.nasmusicdrop.app.data.audio.FlacEncoder.processAndNormalizeToFlac(
-                            context = app,
-                            inputFile = sourceFile,
-                            normalize = normalize,
-                            targetLufs = targetLufs
-                        )
-                        if (!res.success || res.outputFile == null) {
-                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                                onResult(false, res.error ?: "Error al recodificar a FLAC")
-                            }
-                            return@launch
-                        }
-                        encodedFile = res.outputFile
-                        outExt = "flac"
-                        outMime = "audio/flac"
-                        outBitrate = res.bitrateKbps
-                        outOrigLufs = res.originalLufs
-                        outGainDb = res.measuredGainDb
-                        taggedFile = com.nasmusicdrop.app.data.audio.GenericTagWriter.applyTags(encodedFile, tagData, outExt)
-                    }
                     "AAC" -> {
                         val aacBitrate = if (safeBitrate in listOf(128, 160, 192, 256)) safeBitrate else 192
                         val res = com.nasmusicdrop.app.data.audio.AacM4aEncoder.processAndNormalizeToM4a(

@@ -26,6 +26,39 @@ object SmbNasService {
     @Volatile private var cachedWorkingIpAt: Long = 0L
     private const val IP_CACHE_TTL_MS = 5 * 60 * 1000L
 
+    // Caché compartida de listados de carpetas SMB durante el lote (se invalida al subir o borrar)
+    private const val FOLDER_CACHE_TTL_MS = 60_000L
+    @Volatile private var folderCacheSessionKey: String = ""
+    private val nasFolderCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Pair<String, Boolean>>>>()
+
+    fun invalidateNasFolderCache() {
+        nasFolderCache.clear()
+    }
+
+    private fun getSharedFolderCache(sessionKey: String): HashMap<String, List<Pair<String, Boolean>>> {
+        if (folderCacheSessionKey != sessionKey) {
+            nasFolderCache.clear()
+            folderCacheSessionKey = sessionKey
+        }
+        val now = System.currentTimeMillis()
+        val copy = HashMap<String, List<Pair<String, Boolean>>>(nasFolderCache.size)
+        for ((k, v) in nasFolderCache) {
+            if (now - v.first < FOLDER_CACHE_TTL_MS) {
+                copy[k] = v.second
+            } else {
+                nasFolderCache.remove(k)
+            }
+        }
+        return copy
+    }
+
+    private fun saveSharedFolderCache(snapshot: Map<String, List<Pair<String, Boolean>>>) {
+        val now = System.currentTimeMillis()
+        for ((k, v) in snapshot) {
+            nasFolderCache[k] = now to v
+        }
+    }
+
     private fun markIpWorking(ip: String) {
         cachedWorkingIp = ip
         cachedWorkingIpAt = System.currentTimeMillis()
@@ -208,8 +241,10 @@ object SmbNasService {
                 val session = connection.authenticate(auth)
                 val share = session.connectShare(config.shareName) as DiskShare
 
-                val folderCache = HashMap<String, List<Pair<String, Boolean>>>()
+                val sessionKey = "$host:$port:${config.username}:${config.shareName}"
+                val folderCache = getSharedFolderCache(sessionKey)
                 val match = findTrackInShare(share, config, artistName, songTitle, albumName, folderCache)
+                saveSharedFolderCache(folderCache)
 
                 markIpWorking(ip)
                 client.close()
@@ -241,7 +276,8 @@ object SmbNasService {
                 val session = connection.authenticate(auth)
                 val share = session.connectShare(config.shareName) as DiskShare
 
-                val folderCache = HashMap<String, List<Pair<String, Boolean>>>()
+                val sessionKey = "$host:$port:${config.username}:${config.shareName}"
+                val folderCache = getSharedFolderCache(sessionKey)
                 val existingIndices = HashSet<Int>()
 
                 for ((index, pair) in tracks.withIndex()) {
@@ -250,6 +286,7 @@ object SmbNasService {
                         existingIndices.add(index)
                     }
                 }
+                saveSharedFolderCache(folderCache)
 
                 client.close()
                 return@withContext existingIndices
@@ -439,14 +476,15 @@ object SmbNasService {
 
                     onProgress(30, com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.smb_uploading_via, ipLabel))
 
-                    // Subir el archivo MP3
+                    // Subida atómica: escribir en archivo temporal .part, verificar tamaño y renombrar al destino
                     val totalBytes = localFile.length()
+                    val tempRemotePath = "$targetRemotePath.part"
                     var uploadedBytes = 0L
                     val startTime = System.currentTimeMillis()
 
                     val smbFile = share.openFile(
-                        targetRemotePath,
-                        EnumSet.of(AccessMask.GENERIC_WRITE),
+                        tempRemotePath,
+                        EnumSet.of(AccessMask.GENERIC_WRITE, AccessMask.DELETE),
                         null,
                         SMB2ShareAccess.ALL,
                         SMB2CreateDisposition.FILE_OVERWRITE_IF,
@@ -454,9 +492,11 @@ object SmbNasService {
                     )
 
                     try {
+                        // Buffer dinámico: 256 KB en red local, 128 KB por Tailscale (pendiente de medir en carpeta de prueba)
+                        val uploadBufferSize = if (ip == config.tailscaleIp) 131_072 else 262_144
                         FileInputStream(localFile).use { input ->
                             smbFile.getOutputStream().use { output ->
-                                val buffer = ByteArray(65536) // 64KB buffer
+                                val buffer = ByteArray(uploadBufferSize)
                                 var read: Int
                                 while (input.read(buffer).also { read = it } != -1) {
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -472,13 +512,28 @@ object SmbNasService {
                                         "Subiendo: ${uploadedBytes / (1024 * 1024)}/${totalBytes / (1024 * 1024)} MB (${String.format(java.util.Locale.US, "%.1f", speedMb)} MB/s)"
                                     )
                                 }
+                                output.flush()
                             }
                         }
+                        if (uploadedBytes != totalBytes) {
+                            throw java.io.IOException("Tamaño incompleto en subida SMB: $uploadedBytes/$totalBytes bytes")
+                        }
+                        // Renombrar .part al destino final (reemplaza el archivo anterior solo tras completar la subida)
+                        smbFile.rename(targetRemotePath, true)
+                    } catch (e: Throwable) {
+                        try { smbFile.close() } catch (_: Exception) {}
+                        try {
+                            if (share.fileExists(tempRemotePath)) {
+                                share.rm(tempRemotePath)
+                            }
+                        } catch (_: Exception) {}
+                        throw e
                     } finally {
                         try { smbFile.close() } catch (_: Exception) {}
                     }
 
                     markIpWorking(ip)
+                    invalidateNasFolderCache()
                     client.close()
 
                     onProgress(100, com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.smb_saved_ok))
@@ -783,6 +838,7 @@ object SmbNasService {
                 val share = session.connectShare(config.shareName) as DiskShare
                 if (share.fileExists(smbRelativePath)) {
                     share.rm(smbRelativePath)
+                    invalidateNasFolderCache()
                 }
                 client.close()
                 return@withContext true

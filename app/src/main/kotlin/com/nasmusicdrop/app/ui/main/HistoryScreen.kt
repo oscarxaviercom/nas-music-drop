@@ -719,7 +719,6 @@ fun SongDetailsDialog(
                             label = stringResource(R.string.history_label_format),
                             value = when (item.audioFormat.uppercase()) {
                                 "AAC" -> "AAC ${item.bitrateKbps} kbps (.m4a)"
-                                "FLAC" -> "FLAC Lossless (${item.bitrateKbps} kbps)"
                                 else -> "MP3 ${item.bitrateKbps} kbps CBR (LAME)"
                             }
                         )

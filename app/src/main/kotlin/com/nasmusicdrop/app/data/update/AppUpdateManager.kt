@@ -123,7 +123,7 @@ object AppUpdateManager {
             host == "github.com" ||
                 host == "objects.githubusercontent.com" ||
                 host == "release-assets.githubusercontent.com" ||
-                host.endsWith(".githubusercontent.com")
+                host == "github-releases.githubusercontent.com"
         } catch (_: Exception) {
             false
         }
@@ -200,6 +200,7 @@ object AppUpdateManager {
             if (expectedSizeBytes > 0L && targetFile.length() != expectedSizeBytes) {
                 throw IllegalStateException("APK size mismatch: expected $expectedSizeBytes, got ${targetFile.length()}")
             }
+            verifyDownloadedApk(context, targetFile)
 
             onProgress(100)
             Result.success(targetFile)
@@ -211,7 +212,51 @@ object AppUpdateManager {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun verifyDownloadedApk(context: Context, apkFile: File) {
+        val pm = context.packageManager
+        val sigFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            android.content.pm.PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, sigFlags)
+            ?: throw SecurityException("Invalid APK archive")
+        if (archiveInfo.packageName != context.packageName) {
+            throw SecurityException("APK package mismatch: ${archiveInfo.packageName}")
+        }
+        val installedInfo = pm.getPackageInfo(context.packageName, sigFlags)
+        val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) archiveInfo.longVersionCode else archiveInfo.versionCode.toLong()
+        val installedCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) installedInfo.longVersionCode else installedInfo.versionCode.toLong()
+        if (archiveCode <= installedCode) {
+            throw SecurityException("APK versionCode ($archiveCode) is not newer than installed ($installedCode)")
+        }
+
+        fun certDigests(info: android.content.pm.PackageInfo): Set<String> {
+            val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.signingInfo?.apkContentsSigners ?: emptyArray()
+            } else {
+                info.signatures ?: emptyArray()
+            }
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            return sigs.map { sig ->
+                md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+            }.toSet()
+        }
+
+        val installedCerts = certDigests(installedInfo)
+        val archiveCerts = certDigests(archiveInfo)
+        if (installedCerts.isEmpty() || archiveCerts != installedCerts) {
+            throw SecurityException("APK signing certificate mismatch")
+        }
+    }
+
     fun launchApkInstaller(context: Context, apkFile: File): Boolean {
+        try {
+            verifyDownloadedApk(context, apkFile)
+        } catch (_: Exception) {
+            return false
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !context.packageManager.canRequestPackageInstalls()
         ) {

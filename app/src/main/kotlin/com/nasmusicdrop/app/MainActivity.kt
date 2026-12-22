@@ -40,6 +40,7 @@ import com.nasmusicdrop.app.ui.theme.NASMusicDropTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val pendingExternalUrl = androidx.compose.runtime.mutableStateOf<String?>(null)
     private val clipboardSuggestion = mutableStateOf<String?>(null)
     private var lastOfferedClipboardUrl: String? = null
 
@@ -183,6 +184,29 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val extUrlToConfirm = pendingExternalUrl.value
+                if (!extUrlToConfirm.isNullOrBlank()) {
+                    AlertDialog(
+                        onDismissRequest = { pendingExternalUrl.value = null },
+                        icon = { Icon(Icons.Default.Download, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        title = { Text(androidx.compose.ui.res.stringResource(R.string.common_download), fontWeight = FontWeight.Bold) },
+                        text = { Text(extUrlToConfirm) },
+                        confirmButton = {
+                            Button(onClick = {
+                                pendingExternalUrl.value = null
+                                viewModel.handleInputUrl(extUrlToConfirm)
+                            }) {
+                                Text(androidx.compose.ui.res.stringResource(R.string.common_download))
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pendingExternalUrl.value = null }) {
+                                Text(androidx.compose.ui.res.stringResource(R.string.common_cancel))
+                            }
+                        }
+                    )
+                }
+
                 when (val st = updateState) {
                     is MainViewModel.UpdateUiState.Available -> {
                         AlertDialog(
@@ -313,7 +337,7 @@ class MainActivity : ComponentActivity() {
                         val query = data.getQueryParameter("q")
                         viewModel.selectTab(0)
                         if (!query.isNullOrBlank()) {
-                            viewModel.handleInputUrl(query)
+                            pendingExternalUrl.value = query.trim()
                         }
                     }
                     "paste" -> {
@@ -321,7 +345,7 @@ class MainActivity : ComponentActivity() {
                         val clipboard = getSystemService(CLIPBOARD_SERVICE) as? android.content.ClipboardManager
                         val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
                         if (!clipText.isNullOrBlank()) {
-                            viewModel.handleInputUrl(clipText)
+                            pendingExternalUrl.value = clipText
                         }
                     }
                 }

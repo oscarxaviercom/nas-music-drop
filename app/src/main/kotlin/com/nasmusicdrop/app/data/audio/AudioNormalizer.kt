@@ -67,8 +67,9 @@ object AudioNormalizer {
             var channelCount = 2
             var sumSquares = 0.0
             var totalSampleCount = 0L
+            var loudnessMeter: LoudnessMeter? = null
 
-            val maxInMemoryPcmBytes = 40L * 1024L * 1024L // ~3.8 min PCM 44.1kHz estéreo en RAM
+            val maxInMemoryPcmBytes = 16L * 1024L * 1024L // ~1.5 min PCM 44.1kHz estéreo en RAM (vuelca a disco antes en canciones largas)
             val memoryChunks = ArrayList<ByteArray>(512)
             var inMemoryBytes = 0L
             var spilledToDisk = false
@@ -156,16 +157,9 @@ object AudioNormalizer {
                                 outputBuf.limit(bufferInfo.offset + bufferInfo.size)
                                 outputBuf.get(chunk)
 
-                                // Analizar RMS directamente sobre bytes LE con aritmética entera (sin ByteBuffer/Double por sample)
-                                var chunkSumSq = 0L
-                                val limit = chunk.size - 1
-                                var idx = 0
-                                while (idx < limit) {
-                                    val s = ((chunk[idx].toInt() and 0xFF) or (chunk[idx + 1].toInt() shl 8)).toShort().toLong()
-                                    chunkSumSq += s * s
-                                    idx += 2
-                                }
-                                sumSquares += chunkSumSq.toDouble()
+                                // Medición real BS.1770-4 / EBU R128 (ponderación K + bloques 400ms + gating)
+                                val meter = loudnessMeter ?: LoudnessMeter(sampleRate, channelCount).also { loudnessMeter = it }
+                                meter.processPcm16(chunk, chunk.size)
                                 totalSampleCount += (chunk.size / 2)
 
                                 if (!spilledToDisk && inMemoryBytes + chunk.size <= maxInMemoryPcmBytes && chunk.size % (2 * channelCount) == 0) {
@@ -200,11 +194,10 @@ object AudioNormalizer {
                 try { extractor.release() } catch (_: Exception) {}
             }
 
-            onProgress(82, "Calculando sonoridad EBU R128 (-14 LUFS)...")
+            onProgress(82, "Calculando sonoridad EBU R128 (BS.1770-4)...")
 
-            // Calcular factor de ganancia
-            val rms = if (totalSampleCount > 0) sqrt(sumSquares / totalSampleCount) else 1000.0
-            val measuredDb = if (rms > 1.0) 20 * log10(rms / 32768.0) else -24.0
+            // Sonoridad integrada real en LUFS (ponderación K + gating absoluto/relativo)
+            val measuredDb = loudnessMeter?.computeIntegratedLufs() ?: -14.0
 
             // Ganancia para alcanzar el objetivo LUFS (por defecto -14.0 LUFS)
             val gainDb = if (normalize) (targetLufs - measuredDb).coerceIn(-18.0, 14.0) else 0.0
@@ -243,12 +236,11 @@ object AudioNormalizer {
                             val shortCount = chunk.size / 2
                             val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
                             for (i in 0 until shortCount) {
-                                val rawSample = bb.short.toDouble()
                                 val fadeFactor = if (globalShortIdx >= fadeStartShort) {
                                     ((totalPcmShorts - globalShortIdx).toDouble() / fadeOutShorts).coerceIn(0.0, 1.0)
                                 } else 1.0
                                 globalShortIdx++
-                                shortBuffer[i] = (rawSample * gainMultiplier * fadeFactor).roundToInt().coerceIn(-32000, 32000).toShort()
+                                shortBuffer[i] = LoudnessMeter.applyGainAndLimitSample(bb.short, gainMultiplier, fadeFactor)
                             }
                             val encodedBytes = LameControl.encodeInterleaved(
                                 shortBuffer,
@@ -280,13 +272,11 @@ object AudioNormalizer {
 
                                 // Aplicar ganancia normalizada, fade-out suave en recortes y limitar True Peak a -1.5 dB
                                 for (i in 0 until shortCount) {
-                                    val rawSample = bb.short.toDouble()
                                     val fadeFactor = if (globalShortIdx >= fadeStartShort) {
                                         ((totalPcmShorts - globalShortIdx).toDouble() / fadeOutShorts).coerceIn(0.0, 1.0)
                                     } else 1.0
                                     globalShortIdx++
-                                    val normalizedSample = (rawSample * gainMultiplier * fadeFactor).roundToInt().coerceIn(-32000, 32000)
-                                    shortBuffer[i] = normalizedSample.toShort()
+                                    shortBuffer[i] = LoudnessMeter.applyGainAndLimitSample(bb.short, gainMultiplier, fadeFactor)
                                 }
 
                                 val encodedBytes = LameControl.encodeInterleaved(
