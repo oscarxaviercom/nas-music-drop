@@ -1,38 +1,59 @@
 package com.nasmusicdrop.app.data.recognition
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
-import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.util.Base64
 import android.util.Log
+import com.nasmusicdrop.app.data.AppLog
 import com.nasmusicdrop.app.data.external.ExternalTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.CRC32
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sin
 
 object ShazamRecognizer {
 
     private const val TAG = "ShazamRecognizer"
     private const val SAMPLE_RATE = 16000
+    private const val RING_BUFFER_SECONDS = 20
     private const val INITIAL_RECORD_SECONDS = 5.5
+    private const val NOISY_INITIAL_RECORD_SECONDS = 7.5
     private const val EXTRA_WINDOW_SECONDS = 4.5
+    private const val MAX_ATTEMPTS = 8
+    private const val NETWORK_RETRY_DELAY_MS = 700L
+    private const val PROGRESS_THROTTLE_MS = 100L
+    private const val MAX_CONSECUTIVE_READ_ERRORS = 5
     private const val WINDOW_SIZE = 2048
     private const val STEP_SIZE = 128
     private const val BINS_COUNT = 1025
@@ -56,6 +77,18 @@ object ShazamRecognizer {
         data class Error(val message: String) : RecognitionResult()
     }
 
+    private sealed class QueryOutcome {
+        data class Success(val track: ExternalTrack, val httpCode: Int) : QueryOutcome()
+        data class NoMatch(val httpCode: Int, val matchesCount: Int) : QueryOutcome()
+        data class RetryableFailure(val message: String, val httpCode: Int?) : QueryOutcome()
+        data class NonRetryableFailure(val message: String, val httpCode: Int?, val isRateLimit: Boolean) : QueryOutcome()
+    }
+
+    private data class SignatureBuildResult(
+        val uri: String,
+        val bandPeakCounts: IntArray
+    )
+
     private data class FrequencyPeak(
         val fftPassNumber: Int,
         val peakMagnitude: Int,
@@ -72,12 +105,33 @@ object ShazamRecognizer {
         "Dalvik/2.1.0 (Linux; U; Android 12; Redmi Note 11 Build/SKQ1.211103.001)"
     )
 
+    private fun logInfo(context: Context?, message: String) {
+        if (context != null) AppLog.i(context, TAG, message) else Log.i(TAG, message)
+    }
+
+    private fun logWarn(context: Context?, message: String, error: Throwable? = null) {
+        if (context != null) AppLog.w(context, TAG, message, error) else Log.w(TAG, message, error)
+    }
+
+    private fun supportsRealUnprocessed(context: Context?): Boolean {
+        if (context == null) return false
+        return try {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    private fun createAudioRecordWithFallback(bufferBytes: Int): Pair<AudioRecord?, String> {
-        val sources = listOf(
-            MediaRecorder.AudioSource.UNPROCESSED to "UNPROCESSED",
-            MediaRecorder.AudioSource.MIC to "MIC"
-        )
+    private fun createAudioRecordWithFallback(
+        context: Context?,
+        bufferBytes: Int
+    ): Triple<AudioRecord?, String, Boolean> {
+        val realUnprocessed = supportsRealUnprocessed(context)
+        val sources = ShazamAudioUtils.resolveAudioSources(realUnprocessed)
+        logInfo(context, "Soporte real UNPROCESSED=$realUnprocessed | orden fuentes=${sources.joinToString { it.second }}")
+
         for ((source, name) in sources) {
             val recorder = try {
                 AudioRecord(
@@ -88,27 +142,64 @@ object ShazamRecognizer {
                     bufferBytes
                 )
             } catch (e: Exception) {
-                Log.w(TAG, "AudioSource=$name falló al instanciar: ${e.message}")
+                logWarn(context, "AudioSource=$name falló al instanciar", e)
                 null
             }
             if (recorder != null) {
                 if (recorder.state == AudioRecord.STATE_INITIALIZED) {
-                    Log.i(TAG, "AudioRecord inicializado con AudioSource=$name (${SAMPLE_RATE}Hz, MONO, PCM_16BIT)")
-                    return recorder to name
+                    logInfo(context, "AudioRecord inicializado con source=$name (supportsUnprocessed=$realUnprocessed, ${SAMPLE_RATE}Hz MONO PCM_16BIT)")
+                    return Triple(recorder, name, realUnprocessed)
                 } else {
-                    Log.w(TAG, "AudioSource=$name no inicializado (state=${recorder.state}), probando fallback")
+                    logWarn(context, "AudioSource=$name no inicializado (state=${recorder.state}), probando fallback")
                     try { recorder.release() } catch (_: Exception) {}
                 }
             }
         }
-        return null to "NONE"
+        return Triple(null, "NONE", realUnprocessed)
+    }
+
+    /**
+     * Crea y desactiva AGC, NS y AEC en la sesión de captura si están disponibles.
+     * Los objetos se mantienen vivos en la lista devuelta y deben liberarse al cerrar la sesión.
+     */
+    private fun disableAudioEffects(context: Context?, sessionId: Int): List<AudioEffect> {
+        val effects = mutableListOf<AudioEffect>()
+
+        fun tryDisable(name: String, available: Boolean, creator: () -> AudioEffect?) {
+            if (!available) {
+                logInfo(context, "Efecto $name no disponible")
+                return
+            }
+            try {
+                val fx = creator()
+                if (fx == null) {
+                    logInfo(context, "Efecto $name devolvió null al crear")
+                    return
+                }
+                val wasEnabled = try { fx.enabled } catch (_: Exception) { false }
+                try { fx.enabled = false } catch (e: Exception) {
+                    logWarn(context, "No se pudo desactivar $name", e)
+                }
+                effects.add(fx)
+                logInfo(context, "Efecto $name creado | estabaActivo=$wasEnabled | desactivado=${!fx.enabled}")
+            } catch (e: Exception) {
+                logWarn(context, "Error creando efecto $name", e)
+            }
+        }
+
+        tryDisable("AGC", AutomaticGainControl.isAvailable()) { AutomaticGainControl.create(sessionId) }
+        tryDisable("NS", NoiseSuppressor.isAvailable()) { NoiseSuppressor.create(sessionId) }
+        tryDisable("AEC", AcousticEchoCanceler.isAvailable()) { AcousticEchoCanceler.create(sessionId) }
+
+        return effects
     }
 
     @SuppressLint("MissingPermission")
     suspend fun recordAndRecognize(
         noisyEnvironment: Boolean = false,
         onListeningProgress: (progress: Float, amplitude: Float, isNoisyRetry: Boolean) -> Unit,
-        onAnalyzing: (isNoisyRetry: Boolean) -> Unit
+        onAnalyzing: (isNoisyRetry: Boolean) -> Unit,
+        context: Context? = null
     ): RecognitionResult = withContext(Dispatchers.IO) {
         val minBufBytes = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
@@ -120,40 +211,128 @@ object ShazamRecognizer {
         }
 
         val bufferBytes = max(minBufBytes * 2, SAMPLE_RATE) // ~0.5s buffer
-        val (audioRecord, sourceName) = createAudioRecordWithFallback(bufferBytes)
+        val (audioRecord, sourceName, _) = createAudioRecordWithFallback(context, bufferBytes)
         if (audioRecord == null) {
             return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_mic_init_err))
         }
 
-        val initialSamplesCount = (SAMPLE_RATE * (if (noisyEnvironment) 7.5 else INITIAL_RECORD_SECONDS)).toInt()
-        val extraSamplesCount = (SAMPLE_RATE * EXTRA_WINDOW_SECONDS).toInt()
-        val maxSamplesCount = initialSamplesCount + extraSamplesCount * 2
-        val allSamples = ShortArray(maxSamplesCount)
-        var totalCaptured = 0
-        val chunkBuf = ShortArray(1024)
+        val activeEffects = disableAudioEffects(context, audioRecord.audioSessionId)
+        val released = AtomicBoolean(false)
+        val sessionActive = AtomicBoolean(true)
 
-        suspend fun captureUntil(targetSamples: Int, isNoisyRetry: Boolean) {
-            val startOffset = totalCaptured
-            val span = (targetSamples - startOffset).coerceAtLeast(1)
-            while (totalCaptured < targetSamples) {
-                currentCoroutineContext().ensureActive()
-                val toRead = min(chunkBuf.size, targetSamples - totalCaptured)
-                val read = audioRecord.read(chunkBuf, 0, toRead)
-                if (read > 0) {
-                    System.arraycopy(chunkBuf, 0, allSamples, totalCaptured, read)
-                    totalCaptured += read
+        fun releaseResourcesOnce() {
+            if (!released.compareAndSet(false, true)) return
+            sessionActive.set(false)
+            try { audioRecord.stop() } catch (_: Exception) {}
+            for (fx in activeEffects) {
+                try { fx.release() } catch (_: Exception) {}
+            }
+            try { audioRecord.release() } catch (_: Exception) {}
+        }
 
-                    var peakAmp = 0
-                    for (i in 0 until read) {
-                        val v = abs(chunkBuf[i].toInt())
-                        if (v > peakAmp) peakAmp = v
+        val initialSeconds = if (noisyEnvironment) NOISY_INITIAL_RECORD_SECONDS else INITIAL_RECORD_SECONDS
+        val initialSamples = (SAMPLE_RATE * initialSeconds).toInt()
+        val extraSamples = (SAMPLE_RATE * EXTRA_WINDOW_SECONDS).toInt()
+        val target2 = initialSamples + extraSamples       // 10.0s normal / 12.0s noisy
+        val target3 = initialSamples + extraSamples * 2   // 14.5s normal / 16.5s noisy
+
+        val ringBuffer = PcmRingBuffer(SAMPLE_RATE * RING_BUFFER_SECONDS)
+        val latestAmpBits = AtomicLong(0L) // Float bits
+        val captureFatalError = AtomicBoolean(false)
+        val stopCaptureRequested = AtomicBoolean(false)
+        val lastProgressEmitMs = AtomicLong(0L)
+        var captureJob: Job? = null
+
+        fun emitProgressIfAllowed(progress: Float, amplitude: Float, isNoisyRetry: Boolean) {
+            if (!sessionActive.get()) return
+            val now = System.currentTimeMillis()
+            val prev = lastProgressEmitMs.get()
+            if (now - prev >= PROGRESS_THROTTLE_MS || progress >= 1f) {
+                if (lastProgressEmitMs.compareAndSet(prev, now)) {
+                    if (sessionActive.get()) {
+                        onListeningProgress(progress.coerceIn(0f, 1f), amplitude.coerceIn(0f, 1f), isNoisyRetry)
                     }
-                    val normAmp = (peakAmp / 12000f).coerceIn(0f, 1f)
-                    val prog = ((totalCaptured - startOffset).toFloat() / span.toFloat()).coerceIn(0f, 1f)
-                    onListeningProgress(prog, normAmp, isNoisyRetry)
-                } else if (read < 0) {
-                    Log.w(TAG, "AudioRecord.read devolvió código $read")
-                    break
+                }
+            }
+        }
+
+        suspend fun waitForSamples(targetSamples: Long, isNoisyRetry: Boolean) {
+            val startCaptured = ringBuffer.totalCaptured()
+            val span = (targetSamples - startCaptured).coerceAtLeast(1L)
+            while (ringBuffer.totalCaptured() < targetSamples) {
+                currentCoroutineContext().ensureActive()
+                if (captureFatalError.get()) break
+                val current = ringBuffer.totalCaptured()
+                val prog = ((current - startCaptured).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+                val amp = java.lang.Float.intBitsToFloat(latestAmpBits.get().toInt())
+                emitProgressIfAllowed(prog, amp, isNoisyRetry)
+                if (current >= targetSamples) break
+                delay(25L)
+            }
+            if (sessionActive.get() && !captureFatalError.get()) {
+                val amp = java.lang.Float.intBitsToFloat(latestAmpBits.get().toInt())
+                emitProgressIfAllowed(1f, amp, isNoisyRetry)
+            }
+        }
+
+        var queriesSent = 0
+        var lastErrorMsg: String? = null
+
+        suspend fun runAttempt(
+            attemptNumber: Int,
+            variantLabel: String,
+            pcmSlice: ShortArray,
+            applyHook: Boolean = false
+        ): RecognitionResult? {
+            if (queriesSent >= MAX_ATTEMPTS) return null
+            currentCoroutineContext().ensureActive()
+
+            val prepared = if (applyHook) preprocessorHook.processPcm(pcmSlice, SAMPLE_RATE) else pcmSlice
+            val durationMs = (prepared.size * 1000L) / SAMPLE_RATE
+            val stats = ShazamAudioUtils.computeSignalStats(prepared)
+            val sigResult = buildSignatureWithStats(prepared)
+            val sigSizeKb = sigResult.uri.length / 1024.0
+            val peaksDesc = sigResult.bandPeakCounts.joinToString(",")
+
+            queriesSent++
+            val outcome = executeQueryWithSingleRetry(
+                context = context,
+                signatureUri = sigResult.uri,
+                numberSamples = prepared.size,
+                attempt = attemptNumber,
+                variantLabel = variantLabel
+            )
+
+            val httpLog = when (outcome) {
+                is QueryOutcome.Success -> "${outcome.httpCode}"
+                is QueryOutcome.NoMatch -> "${outcome.httpCode}"
+                is QueryOutcome.RetryableFailure -> "${outcome.httpCode ?: "IO"}"
+                is QueryOutcome.NonRetryableFailure -> "${outcome.httpCode ?: "ERR"}"
+            }
+            val matchesLog = when (outcome) {
+                is QueryOutcome.Success -> "match"
+                is QueryOutcome.NoMatch -> "${outcome.matchesCount}"
+                else -> "0"
+            }
+            logInfo(
+                context,
+                "Intento #$attemptNumber [$variantLabel] | src=$sourceName | dur=${durationMs}ms | sig=${String.format(Locale.US, "%.1f", sigSizeKb)}KB | rms=${String.format(Locale.US, "%.0f", stats.rms)} | clip=${String.format(Locale.US, "%.2f", stats.clippedPercent)}% | peaks=[$peaksDesc] | http=$httpLog | matches=$matchesLog"
+            )
+
+            return when (outcome) {
+                is QueryOutcome.Success -> RecognitionResult.Success(outcome.track)
+                is QueryOutcome.NoMatch -> null // continuar con siguiente intento
+                is QueryOutcome.NonRetryableFailure -> {
+                    lastErrorMsg = outcome.message
+                    if (outcome.isRateLimit) {
+                        RecognitionResult.Error(outcome.message)
+                    } else {
+                        null
+                    }
+                }
+                is QueryOutcome.RetryableFailure -> {
+                    lastErrorMsg = outcome.message
+                    null
                 }
             }
         }
@@ -161,48 +340,133 @@ object ShazamRecognizer {
         try {
             audioRecord.startRecording()
 
-            // Intento 1: captura inicial rápida (5.5s o 7.5s en modo ambiente ruidoso)
-            captureUntil(initialSamplesCount, noisyEnvironment)
-            currentCoroutineContext().ensureActive()
-            onAnalyzing(noisyEnvironment)
-
-            if (totalCaptured < SAMPLE_RATE * 2) {
-                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_too_short))
-            }
-
-            val firstSlice = allSamples.copyOfRange(0, totalCaptured)
-            val firstResult = analyzeAndQuery(firstSlice, sourceName, attempt = 1)
-            if (firstResult !is RecognitionResult.NoMatch) {
-                return@withContext firstResult
-            }
-
-            // Intento 2 y 3 (ventana deslizante con solape para ambientes ruidosos)
-            val windows = listOf(
-                Pair(initialSamplesCount + extraSamplesCount, (SAMPLE_RATE * 7.0).toInt()),
-                Pair(initialSamplesCount + extraSamplesCount * 2, (SAMPLE_RATE * 8.0).toInt())
-            )
-
-            for ((idx, pair) in windows.withIndex()) {
-                val (targetEnd, windowLen) = pair
-                val attemptNum = idx + 2
-                Log.i(TAG, "Intento ${attemptNum - 1} sin coincidencia. Ampliando escucha en ambiente ruidoso (intento $attemptNum)...")
-                captureUntil(targetEnd, isNoisyRetry = true)
-                currentCoroutineContext().ensureActive()
-                onAnalyzing(true)
-
-                val winStart = (totalCaptured - windowLen).coerceAtLeast(0)
-                val slice = allSamples.copyOfRange(winStart, totalCaptured)
-                val res = analyzeAndQuery(slice, sourceName, attempt = attemptNum)
-                if (res !is RecognitionResult.NoMatch) {
-                    return@withContext res
+            // Bucle dedicado de captura continua al búfer circular (no se detiene entre intentos)
+            captureJob = launch(Dispatchers.IO) {
+                val chunkBuf = ShortArray(1024)
+                var consecutiveErrors = 0
+                while (isActive && !stopCaptureRequested.get()) {
+                    val read = try {
+                        audioRecord.read(chunkBuf, 0, chunkBuf.size)
+                    } catch (_: Exception) {
+                        AudioRecord.ERROR
+                    }
+                    if (read > 0) {
+                        consecutiveErrors = 0
+                        ringBuffer.write(chunkBuf, read)
+                        var peakAmp = 0
+                        for (i in 0 until read) {
+                            val v = abs(chunkBuf[i].toInt())
+                            if (v > peakAmp) peakAmp = v
+                        }
+                        val normAmp = (peakAmp / 12000f).coerceIn(0f, 1f)
+                        latestAmpBits.set(java.lang.Float.floatToRawIntBits(normAmp).toLong())
+                    } else if (read < 0) {
+                        consecutiveErrors++
+                        logWarn(context, "AudioRecord.read error=$read (consecutivos=$consecutiveErrors)")
+                        val isFatalCode = read == AudioRecord.ERROR_INVALID_OPERATION ||
+                            read == AudioRecord.ERROR_BAD_VALUE ||
+                            read == AudioRecord.ERROR_DEAD_OBJECT
+                        if (isFatalCode || consecutiveErrors >= MAX_CONSECUTIVE_READ_ERRORS) {
+                            captureFatalError.set(true)
+                            break
+                        }
+                        delay(20L)
+                    }
                 }
             }
 
-            return@withContext RecognitionResult.NoMatch
-        } catch (e: kotlinx.coroutines.CancellationException) {
+            // INTENTO 1 (idéntico al actual: 5.5s o 7.5s en modo ruidoso, sin preprocesado)
+            waitForSamples(initialSamples.toLong(), noisyEnvironment)
+            currentCoroutineContext().ensureActive()
+            if (captureFatalError.get() && ringBuffer.totalCaptured() < SAMPLE_RATE * 2L) {
+                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_mic_init_err))
+            }
+            if (ringBuffer.totalCaptured() < SAMPLE_RATE * 2L) {
+                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_too_short))
+            }
+
+            if (sessionActive.get()) onAnalyzing(noisyEnvironment)
+            val end1 = minOf(ringBuffer.totalCaptured(), initialSamples.toLong())
+            val slice1 = ringBuffer.extractWindow(end1, initialSamples)
+            runAttempt(1, "initial_${initialSeconds}s", slice1, applyHook = true)?.let {
+                return@withContext it
+            }
+
+            // INTENTO 2 (en 10.0s normal / 12.0s ruidoso -> ventana de últimos 7.0s)
+            if (captureFatalError.get()) {
+                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_mic_init_err))
+            }
+            logInfo(context, "Intento 1 sin coincidencia. Continuando captura continua (intento 2)...")
+            waitForSamples(target2.toLong(), isNoisyRetry = true)
+            currentCoroutineContext().ensureActive()
+            if (captureFatalError.get() && ringBuffer.totalCaptured() < target2.toLong()) {
+                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_mic_init_err))
+            }
+            if (sessionActive.get()) onAnalyzing(true)
+            val end2 = ringBuffer.totalCaptured()
+            val slice2 = ringBuffer.extractWindow(end2, (SAMPLE_RATE * 7.0).toInt())
+            runAttempt(2, "window_7.0s", slice2, applyHook = true)?.let {
+                return@withContext it
+            }
+
+            // INTENTO 3 (en 14.5s normal / 16.5s ruidoso -> ventana de últimos 8.0s)
+            if (captureFatalError.get()) {
+                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_mic_init_err))
+            }
+            logInfo(context, "Intento 2 sin coincidencia. Continuando captura continua (intento 3)...")
+            waitForSamples(target3.toLong(), isNoisyRetry = true)
+            currentCoroutineContext().ensureActive()
+            if (captureFatalError.get() && ringBuffer.totalCaptured() < target3.toLong()) {
+                return@withContext RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_mic_init_err))
+            }
+            if (sessionActive.get()) onAnalyzing(true)
+            val lastEnd = ringBuffer.totalCaptured()
+            val last8s = ringBuffer.extractWindow(lastEnd, (SAMPLE_RATE * 8.0).toInt())
+            runAttempt(3, "window_8.0s", last8s, applyHook = true)?.let {
+                return@withContext it
+            }
+
+            // Detener captura: los intentos de rescate (4–8) usan solo el audio ya capturado en el búfer circular
+            stopCaptureRequested.set(true)
+            captureJob.cancel()
+
+            // INTENTOS DE RESCATE (solo si los 3 anteriores fallaron)
+            if (sessionActive.get()) onAnalyzing(true)
+
+            // 4 (a): Ventana larga de 12 s terminando en lastEnd
+            val long12s = ringBuffer.extractWindow(lastEnd, (SAMPLE_RATE * 12.0).toInt())
+            runAttempt(4, "rescue_long_12s", long12s)?.let { return@withContext it }
+
+            // 5 (b): Ventana de 8 s desplazada 2 s hacia atrás respecto a la última
+            val shiftedEnd = (lastEnd - (SAMPLE_RATE * 2.0).toLong()).coerceAtLeast((SAMPLE_RATE * 2.0).toLong())
+            val shifted8s = ringBuffer.extractWindow(shiftedEnd, (SAMPLE_RATE * 8.0).toInt())
+            if (shifted8s.size >= SAMPLE_RATE * 2) {
+                runAttempt(5, "rescue_shifted_8s", shifted8s)?.let { return@withContext it }
+            }
+
+            // 6 (c): Últimos 8 s con paso alto suave (~100 Hz) + normalización de pico a -1 dBFS
+            val hpNorm = ShazamAudioUtils.applyHighPassAndNormalize(last8s, SAMPLE_RATE, cutoffHz = 100.0, targetPeakDbfs = -1.0)
+            runAttempt(6, "rescue_hp100_norm", hpNorm)?.let { return@withContext it }
+
+            // 7 (d): Últimos 8 s con corrección de velocidad +2 %
+            val speedPlus2 = ShazamAudioUtils.resampleLinear(last8s, 1.02)
+            runAttempt(7, "rescue_speed_plus2", speedPlus2)?.let { return@withContext it }
+
+            // 8 (e): Últimos 8 s con corrección de velocidad -2 %
+            val speedMinus2 = ShazamAudioUtils.resampleLinear(last8s, 0.98)
+            runAttempt(8, "rescue_speed_minus2", speedMinus2)?.let { return@withContext it }
+
+            // Si no hubo coincidencia pero el último error fue de red/HTTP (y no hubo ningún 200 NoMatch limpio), devolver error
+            val finalErr = lastErrorMsg
+            return@withContext if (finalErr != null) {
+                RecognitionResult.Error(finalErr)
+            } else {
+                RecognitionResult.NoMatch
+            }
+        } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Error en reconocimiento: ${e.message}", e)
+            logWarn(context, "Error en reconocimiento", e)
             return@withContext RecognitionResult.Error(
                 com.nasmusicdrop.app.data.AppStrings.get(
                     com.nasmusicdrop.app.R.string.shazam_query_err,
@@ -210,34 +474,31 @@ object ShazamRecognizer {
                 )
             )
         } finally {
-            try {
-                audioRecord.stop()
-            } catch (_: Exception) {
-            }
-            try {
-                audioRecord.release()
-            } catch (_: Exception) {
-            }
+            sessionActive.set(false)
+            stopCaptureRequested.set(true)
+            captureJob?.cancel()
+            releaseResourcesOnce()
         }
     }
 
-    private suspend fun analyzeAndQuery(
-        pcmSlice: ShortArray,
-        sourceName: String,
-        attempt: Int
-    ): RecognitionResult {
-        val processed = preprocessorHook.processPcm(pcmSlice, SAMPLE_RATE)
-        val durationMs = (processed.size * 1000L) / SAMPLE_RATE
-        val signatureUri = buildSignatureUri(processed)
-        val sigSizeKb = signatureUri.length / 1024.0
-        Log.i(
-            TAG,
-            "Intento #$attempt | source=$sourceName | duracion=${durationMs}ms | firma=${String.format(java.util.Locale.US, "%.1f", sigSizeKb)}KB"
-        )
-        return queryShazam(signatureUri, processed.size, attempt)
+    private suspend fun executeQueryWithSingleRetry(
+        context: Context?,
+        signatureUri: String,
+        numberSamples: Int,
+        attempt: Int,
+        variantLabel: String
+    ): QueryOutcome {
+        val first = queryShazamOnce(context, signatureUri, numberSamples, attempt, variantLabel, isRetry = false)
+        if (first is QueryOutcome.RetryableFailure) {
+            logWarn(context, "Intento #$attempt [$variantLabel] fallo reintentable (${first.httpCode ?: "IO"}). Reintentando misma firma tras ${NETWORK_RETRY_DELAY_MS}ms...")
+            delay(NETWORK_RETRY_DELAY_MS)
+            currentCoroutineContext().ensureActive()
+            return queryShazamOnce(context, signatureUri, numberSamples, attempt, variantLabel, isRetry = true)
+        }
+        return first
     }
 
-    private fun buildSignatureUri(pcmSamples: ShortArray): String {
+    private fun buildSignatureWithStats(pcmSamples: ShortArray): SignatureBuildResult {
         val ringSamples = ShortArray(WINDOW_SIZE)
         var ringIdx = 0
         val fftInput = DoubleArray(WINDOW_SIZE)
@@ -356,8 +617,10 @@ object ShazamRecognizer {
             pos += STEP_SIZE
         }
 
+        val bandPeakCounts = IntArray(4) { bandPeaks[it].size }
         val binary = encodeSignatureToBinary(pcmSamples.size, bandPeaks)
-        return DATA_URI_PREFIX + Base64.encodeToString(binary, Base64.NO_WRAP)
+        val uri = DATA_URI_PREFIX + Base64.encodeToString(binary, Base64.NO_WRAP)
+        return SignatureBuildResult(uri = uri, bandPeakCounts = bandPeakCounts)
     }
 
     private fun encodeSignatureToBinary(
@@ -426,9 +689,19 @@ object ShazamRecognizer {
         return full
     }
 
-    private fun queryShazam(signatureUri: String, numberSamples: Int, attempt: Int): RecognitionResult {
+    private fun queryShazamOnce(
+        context: Context?,
+        signatureUri: String,
+        numberSamples: Int,
+        attempt: Int,
+        variantLabel: String,
+        isRetry: Boolean
+    ): QueryOutcome {
         val timestampMs = System.currentTimeMillis()
         val sampleMs = (numberSamples.toDouble() / SAMPLE_RATE.toDouble() * 1000.0).toInt()
+        val locale = Locale.getDefault()
+        val (lang, country) = ShazamAudioUtils.resolveShazamLocale(locale.language, locale.country)
+        val timezoneId = TimeZone.getDefault().id.ifBlank { "Europe/Madrid" }
 
         val payload = JSONObject().apply {
             put("geolocation", JSONObject().apply {
@@ -442,56 +715,115 @@ object ShazamRecognizer {
                 put("uri", signatureUri)
             })
             put("timestamp", timestampMs)
-            put("timezone", "Europe/Madrid")
+            put("timezone", timezoneId)
         }.toString()
 
-        val uuid1 = UUID.randomUUID().toString().uppercase()
+        val uuid1 = UUID.randomUUID().toString().uppercase(Locale.US)
         val uuid2 = UUID.randomUUID().toString()
-        val endpoint = "https://amp.shazam.com/discovery/v5/es/ES/android/-/tag/$uuid1/$uuid2" +
+        val endpoint = "https://amp.shazam.com/discovery/v5/$lang/$country/android/-/tag/$uuid1/$uuid2" +
             "?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
 
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 10000
-            readTimeout = 12000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Content-Language", "es_ES")
-            setRequestProperty("User-Agent", userAgents.random())
+        val conn = try {
+            (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 10000
+                readTimeout = 12000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Content-Language", "${lang}_$country")
+                setRequestProperty("User-Agent", userAgents.random())
+            }
+        } catch (e: IOException) {
+            return QueryOutcome.RetryableFailure(
+                message = com.nasmusicdrop.app.data.AppStrings.get(
+                    com.nasmusicdrop.app.R.string.shazam_query_err,
+                    e.localizedMessage ?: com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_offline)
+                ),
+                httpCode = null
+            )
         }
 
-        val responseText = try {
+        val httpCode: Int
+        val responseText: String
+        try {
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-
-            val code = conn.responseCode
-            if (code == 429) {
-                Log.w(TAG, "Intento #$attempt | HTTP 429 (rate limit)")
-                return RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_rate_limit))
+            httpCode = conn.responseCode
+            when (ShazamAudioUtils.classifyHttpStatus(httpCode)) {
+                NetworkRetryAction.STOP_RATE_LIMIT -> {
+                    logWarn(context, "Intento #$attempt [$variantLabel]${if (isRetry) " (retry)" else ""} | HTTP 429 (rate limit)")
+                    return QueryOutcome.NonRetryableFailure(
+                        message = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_rate_limit),
+                        httpCode = 429,
+                        isRateLimit = true
+                    )
+                }
+                NetworkRetryAction.RETRY_SAME_ONCE -> {
+                    logWarn(context, "Intento #$attempt [$variantLabel]${if (isRetry) " (retry)" else ""} | HTTP $httpCode (5xx proveedor)")
+                    return QueryOutcome.RetryableFailure(
+                        message = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_http_err, httpCode),
+                        httpCode = httpCode
+                    )
+                }
+                NetworkRetryAction.NEXT_WINDOW -> {
+                    logWarn(context, "Intento #$attempt [$variantLabel]${if (isRetry) " (retry)" else ""} | HTTP $httpCode (sin reintento de firma)")
+                    return QueryOutcome.NonRetryableFailure(
+                        message = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_http_err, httpCode),
+                        httpCode = httpCode,
+                        isRateLimit = false
+                    )
+                }
+                NetworkRetryAction.NONE -> {
+                    responseText = conn.inputStream.bufferedReader().use { it.readText() }
+                }
             }
-            if (code !in 200..299) {
-                Log.w(TAG, "Intento #$attempt | HTTP $code (error proveedor)")
-                return RecognitionResult.Error(com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_http_err, code))
-            }
-
-            conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (e: IOException) {
+            return QueryOutcome.RetryableFailure(
+                message = com.nasmusicdrop.app.data.AppStrings.get(
+                    com.nasmusicdrop.app.R.string.shazam_query_err,
+                    e.localizedMessage ?: com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.shazam_offline)
+                ),
+                httpCode = null
+            )
         } finally {
             conn.disconnect()
         }
-        val json = JSONObject(responseText)
-        val matchesCount = json.optJSONArray("matches")?.length() ?: 0
+
+        val json = try {
+            JSONObject(responseText)
+        } catch (e: Exception) {
+            return QueryOutcome.NonRetryableFailure(
+                message = com.nasmusicdrop.app.data.AppStrings.get(
+                    com.nasmusicdrop.app.R.string.shazam_query_err,
+                    e.localizedMessage ?: "JSON error"
+                ),
+                httpCode = httpCode,
+                isRateLimit = false
+            )
+        }
+
+        val matchesArr = json.optJSONArray("matches")
+        val matchesCount = matchesArr?.length() ?: 0
+        val firstMatch = matchesArr?.optJSONObject(0)
+        val matchDiag = if (firstMatch != null) {
+            val off = if (firstMatch.has("offset")) firstMatch.optDouble("offset").toString() else "n/a"
+            val ts = if (firstMatch.has("timeskew")) firstMatch.optDouble("timeskew").toString() else "n/a"
+            val fs = if (firstMatch.has("frequencyskew")) firstMatch.optDouble("frequencyskew").toString() else "n/a"
+            " | offset=$off timeskew=$ts freqskew=$fs"
+        } else ""
+
         val trackObj = json.optJSONObject("track")
         if (trackObj == null) {
-            Log.i(TAG, "Intento #$attempt | HTTP 200 | matches=$matchesCount | descartado: sin objeto track (NoMatch)")
-            return RecognitionResult.NoMatch
+            logInfo(context, "Intento #$attempt [$variantLabel] | HTTP $httpCode | matches=$matchesCount$matchDiag | NoMatch (sin track)")
+            return QueryOutcome.NoMatch(httpCode, matchesCount)
         }
 
         val title = trackObj.optString("title", "").trim()
         val artist = trackObj.optString("subtitle", "").trim()
         if (title.isBlank() || artist.isBlank()) {
-            Log.i(TAG, "Intento #$attempt | HTTP 200 | matches=$matchesCount | descartado: title/artist vacíos (NoMatch)")
-            return RecognitionResult.NoMatch
+            logInfo(context, "Intento #$attempt [$variantLabel] | HTTP $httpCode | matches=$matchesCount$matchDiag | NoMatch (title/artist vacíos)")
+            return QueryOutcome.NoMatch(httpCode, matchesCount)
         }
-        Log.i(TAG, "Intento #$attempt | HTTP 200 | matches=$matchesCount | MATCH: '$artist - $title'")
+        logInfo(context, "Intento #$attempt [$variantLabel] | HTTP $httpCode | matches=$matchesCount$matchDiag | MATCH: '$artist - $title'")
 
         val imagesObj = trackObj.optJSONObject("images")
         val coverUrl = imagesObj?.optString("coverarthq", "")?.takeIf { it.isNotBlank() }
@@ -517,8 +849,8 @@ object ShazamRecognizer {
         }
 
         val shareUrl = trackObj.optString("url", "")
-        return RecognitionResult.Success(
-            ExternalTrack(
+        return QueryOutcome.Success(
+            track = ExternalTrack(
                 title = title,
                 artist = artist,
                 album = album,
@@ -526,7 +858,8 @@ object ShazamRecognizer {
                 coverUrl = coverUrl,
                 platform = "Reconocimiento de audio",
                 originalUrl = shareUrl
-            )
+            ),
+            httpCode = httpCode
         )
     }
 

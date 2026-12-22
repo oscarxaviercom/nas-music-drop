@@ -1091,6 +1091,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         recognitionJob = viewModelScope.launch {
             _recognitionState.value = RecognitionUiState.Listening(0f, 0f, noisyEnvironment)
             val result = com.nasmusicdrop.app.data.recognition.ShazamRecognizer.recordAndRecognize(
+                context = getApplication(),
                 noisyEnvironment = noisyEnvironment,
                 onListeningProgress = { prog, amp, isNoisyRetry ->
                     _recognitionState.value = RecognitionUiState.Listening(prog, amp, isNoisyRetry)
