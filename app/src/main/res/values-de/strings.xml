@@ -414,4 +414,7 @@
     <string name="settings_share_log_btn">Diagnoseprotokoll teilen</string>
     <string name="settings_share_log_empty_toast">Noch keine Protokolleinträge vorhanden.</string>
     <string name="settings_share_log_title">Music Drop-Protokoll teilen</string>
+    <string name="settings_history_limit_title">Verlaufslimit</string>
+    <string name="settings_history_limit_sub">Maximale Anzahl gespeicherter Titel im Verlauf (bis zu 500).</string>
+    <string name="yt_login_required">YouTube verlangt eine Anmeldung (Altersbeschränkung oder Bot-Prüfung). Tippe auf «Suchen», um eine andere Version zu wählen.</string>
 </resources>

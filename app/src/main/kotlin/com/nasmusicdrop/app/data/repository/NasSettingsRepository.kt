@@ -71,6 +71,7 @@ class NasSettingsRepository private constructor(context: Context) {
             putString("file_name_format", config.fileNameFormat)
             putBoolean("auto_clear_completed", config.autoClearCompleted)
             putBoolean("auto_check_updates", config.autoCheckUpdates)
+            putInt("history_limit", config.historyLimit.coerceIn(100, 500))
             apply()
         }
         _configFlow.value = config
@@ -178,7 +179,8 @@ class NasSettingsRepository private constructor(context: Context) {
             durationToleranceSeconds = prefs.getInt("duration_tolerance_sec", 15),
             fileNameFormat = prefs.getString("file_name_format", "ARTIST_TITLE") ?: "ARTIST_TITLE",
             autoClearCompleted = prefs.getBoolean("auto_clear_completed", false),
-            autoCheckUpdates = prefs.getBoolean("auto_check_updates", true)
+            autoCheckUpdates = prefs.getBoolean("auto_check_updates", true),
+            historyLimit = prefs.getInt("history_limit", 100).coerceIn(100, 500)
         )
     }
 
@@ -187,8 +189,8 @@ class NasSettingsRepository private constructor(context: Context) {
         synchronized(this) {
             val current = _historyFlow.value.toMutableList()
             current.add(0, item)
-            // Guardar max 100 items
-            if (current.size > 100) current.removeAt(current.size - 1)
+            val maxItems = getConfig().historyLimit.coerceIn(100, 500)
+            while (current.size > maxItems) current.removeAt(current.size - 1)
             saveHistory(current)
             updated.addAll(current)
         }
@@ -324,6 +326,7 @@ class NasSettingsRepository private constructor(context: Context) {
             put("file_name_format", cfg.fileNameFormat)
             put("auto_clear_completed", cfg.autoClearCompleted)
             put("auto_check_updates", cfg.autoCheckUpdates)
+            put("history_limit", cfg.historyLimit.coerceIn(100, 500))
         }
         val histArr = JSONArray()
         for (item in _historyFlow.value) {
@@ -409,7 +412,8 @@ class NasSettingsRepository private constructor(context: Context) {
                 durationToleranceSeconds = cfgObj.optInt("duration_tolerance_sec", current.durationToleranceSeconds).coerceIn(0, 120),
                 fileNameFormat = cfgObj.optString("file_name_format", current.fileNameFormat),
                 autoClearCompleted = cfgObj.optBoolean("auto_clear_completed", current.autoClearCompleted),
-                autoCheckUpdates = cfgObj.optBoolean("auto_check_updates", current.autoCheckUpdates)
+                autoCheckUpdates = cfgObj.optBoolean("auto_check_updates", current.autoCheckUpdates),
+                historyLimit = cfgObj.optInt("history_limit", current.historyLimit).coerceIn(100, 500)
             )
             saveConfig(restoredConfig)
 
@@ -417,7 +421,7 @@ class NasSettingsRepository private constructor(context: Context) {
             val histArr = root.optJSONArray("history")
             if (histArr != null) {
                 val list = mutableListOf<UploadHistoryItem>()
-                val limit = minOf(histArr.length(), 100)
+                val limit = minOf(histArr.length(), restoredConfig.historyLimit.coerceIn(100, 500))
                 for (i in 0 until limit) {
                     val obj = histArr.optJSONObject(i) ?: continue
                     list.add(

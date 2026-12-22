@@ -152,7 +152,8 @@ data class NasConfig(
     val durationToleranceSeconds: Int = 15,
     val fileNameFormat: String = "ARTIST_TITLE", // "ARTIST_TITLE" o "TITLE_ONLY"
     val autoClearCompleted: Boolean = false,
-    val autoCheckUpdates: Boolean = true
+    val autoCheckUpdates: Boolean = true,
+    val historyLimit: Int = 100
 )
 
 data class ConnectionTestResult(

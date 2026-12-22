@@ -414,4 +414,7 @@
     <string name="settings_share_log_btn">Partager le journal de diagnostic</string>
     <string name="settings_share_log_empty_toast">Aucune entrée dans le journal pour le moment.</string>
     <string name="settings_share_log_title">Partager le journal Music Drop</string>
+    <string name="settings_history_limit_title">Limite d’historique</string>
+    <string name="settings_history_limit_sub">Nombre maximal de titres conservés dans l’historique (jusqu’à 500).</string>
+    <string name="yt_login_required">YouTube demande une connexion (limite d’âge ou vérification anti-bot). Touchez « Rechercher » pour choisir une autre version.</string>
 </resources>

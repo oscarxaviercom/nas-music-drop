@@ -414,4 +414,7 @@
     <string name="settings_share_log_btn">Condividi log di diagnostica</string>
     <string name="settings_share_log_empty_toast">Nessuna voce nel log al momento.</string>
     <string name="settings_share_log_title">Condividi log di Music Drop</string>
+    <string name="settings_history_limit_title">Limite cronologia</string>
+    <string name="settings_history_limit_sub">Numero massimo di brani salvati nella cronologia (fino a 500).</string>
+    <string name="yt_login_required">YouTube richiede l’accesso (limiti di età o controllo anti-bot). Tocca «Cerca» per scegliere un’altra versione.</string>
 </resources>

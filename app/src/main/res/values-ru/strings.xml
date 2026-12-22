@@ -414,4 +414,7 @@
     <string name="settings_share_log_btn">Поделиться журналом диагностики</string>
     <string name="settings_share_log_empty_toast">В журнале пока нет записей.</string>
     <string name="settings_share_log_title">Поделиться журналом Music Drop</string>
+    <string name="settings_history_limit_title">Лимит истории</string>
+    <string name="settings_history_limit_sub">Максимум треков в истории (до 500).</string>
+    <string name="yt_login_required">YouTube требует вход (возрастное ограничение или проверка на бота). Нажмите «Поиск», чтобы выбрать другую версию.</string>
 </resources>

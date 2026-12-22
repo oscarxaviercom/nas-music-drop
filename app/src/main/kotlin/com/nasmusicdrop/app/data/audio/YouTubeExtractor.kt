@@ -401,9 +401,22 @@ object YouTubeExtractor {
         } catch (e: Exception) {
             Log.e(TAG, "Excepción NewPipe al resolver videoId=$videoId | ${e.javaClass.name}: ${e.message}", e)
             try { destFile.delete() } catch (_: Exception) {}
+            val msg = (e.message ?: "") + " " + (e.javaClass.simpleName)
+            val isLoginOrAgeBlocked = msg.contains("Sign in", ignoreCase = true) ||
+                msg.contains("not a bot", ignoreCase = true) ||
+                msg.contains("login", ignoreCase = true) ||
+                msg.contains("AgeRestricted", ignoreCase = true) ||
+                msg.contains("age-restricted", ignoreCase = true) ||
+                msg.contains("confirm your age", ignoreCase = true) ||
+                msg.contains("inicia sesión", ignoreCase = true) ||
+                msg.contains("Restricción de edad", ignoreCase = true)
             return@withContext AudioDownloadResult(
                 success = false,
-                error = com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_extract_failed, e.localizedMessage ?: e.javaClass.simpleName)
+                error = if (isLoginOrAgeBlocked) {
+                    com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_login_required)
+                } else {
+                    com.nasmusicdrop.app.data.AppStrings.get(com.nasmusicdrop.app.R.string.yt_extract_failed, e.localizedMessage ?: e.javaClass.simpleName)
+                }
             )
         }
     }

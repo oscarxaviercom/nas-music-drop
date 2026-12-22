@@ -414,4 +414,7 @@
     <string name="settings_share_log_btn">Partilhar registo de diagnóstico</string>
     <string name="settings_share_log_empty_toast">Ainda não há entradas no registo.</string>
     <string name="settings_share_log_title">Partilhar registo do Music Drop</string>
+    <string name="settings_history_limit_title">Limite do histórico</string>
+    <string name="settings_history_limit_sub">Máximo de músicas guardadas no Histórico (até 500).</string>
+    <string name="yt_login_required">O YouTube pede início de sessão (restrição de idade ou verificação anti-bot). Toque em «Pesquisar» para escolher outra versão.</string>
 </resources>

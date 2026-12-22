@@ -72,6 +72,7 @@ fun SettingsScreen(
     var fileNameFormat by remember(currentConfig) { mutableStateOf(currentConfig.fileNameFormat) }
     var autoClearCompleted by remember(currentConfig) { mutableStateOf(currentConfig.autoClearCompleted) }
     var autoCheckUpdates by remember(currentConfig) { mutableStateOf(currentConfig.autoCheckUpdates) }
+    var historyLimit by remember(currentConfig) { mutableIntStateOf(currentConfig.historyLimit.coerceIn(100, 500)) }
     val updateState by viewModel.updateState.collectAsState()
 
     var isPasswordVisible by remember { mutableStateOf(false) }
@@ -138,7 +139,8 @@ fun SettingsScreen(
         durationToleranceSeconds = durationToleranceSeconds,
         fileNameFormat = fileNameFormat,
         autoClearCompleted = autoClearCompleted,
-        autoCheckUpdates = autoCheckUpdates
+        autoCheckUpdates = autoCheckUpdates,
+        historyLimit = historyLimit.coerceIn(100, 500)
     )
 
     fun autoSave() {
@@ -828,6 +830,41 @@ fun SettingsScreen(
                 Icon(Icons.Default.CleaningServices, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(stringResource(R.string.settings_clear_cache_btn, cacheMbText))
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = stringResource(R.string.settings_history_limit_title),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = stringResource(R.string.settings_history_limit_sub),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(100, 250, 500).forEach { limit ->
+                    FilterChip(
+                        selected = historyLimit == limit,
+                        onClick = { historyLimit = limit; autoSave() },
+                        label = {
+                            Text(
+                                text = limit.toString(),
+                                maxLines = 1,
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
