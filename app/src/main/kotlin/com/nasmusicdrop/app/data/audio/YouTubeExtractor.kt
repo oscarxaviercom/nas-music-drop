@@ -699,21 +699,64 @@ object YouTubeExtractor {
         return hardwareAac ?: audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams[0]
     }
 
-    suspend fun getAudioStreamUrl(videoId: String): String? = withContext(Dispatchers.IO) {
-        getCachedStream("yt_$videoId")?.let { return@withContext it.url }
+    data class PreviewStream(
+        val url: String,
+        val headers: Map<String, String>,
+        val clientHint: String
+    )
+
+    suspend fun getPreviewStream(
+        videoId: String,
+        forceRefresh: Boolean = false
+    ): PreviewStream? = withContext(Dispatchers.IO) {
+        if (!forceRefresh) {
+            getCachedStream("yt_prev_$videoId")?.let { cached ->
+                val hint = extractClientHint(cached.url)
+                return@withContext PreviewStream(
+                    url = cached.url,
+                    headers = mapOf("User-Agent" to userAgentForClient(hint)),
+                    clientHint = hint
+                )
+            }
+            getCachedStream("yt_$videoId")?.let { cached ->
+                val mime = cached.mimeType.lowercase()
+                if (mime.contains("mp4") || mime.contains("m4a") || mime.contains("aac")) {
+                    val hint = extractClientHint(cached.url)
+                    return@withContext PreviewStream(
+                        url = cached.url,
+                        headers = mapOf("User-Agent" to userAgentForClient(hint)),
+                        clientHint = hint
+                    )
+                }
+            }
+        }
         try {
             ensureNewPipeInit()
             val videoUrl = "https://www.youtube.com/watch?v=$videoId"
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, videoUrl)
             val audioStreams = streamInfo.audioStreams
-            if (audioStreams.isNullOrEmpty()) return@withContext null
-            val bestStream = selectBestAudioStream(audioStreams) ?: audioStreams[0]
-            cacheStream("yt_$videoId", bestStream.content, bestStream.format?.mimeType ?: "audio/mp4", bestStream.averageBitrate / 1000)
-            return@withContext bestStream.content
-        } catch (_: Exception) {
+            if (audioStreams.isNullOrEmpty()) {
+                Log.w(TAG, "Sin streams de audio para preview videoId=$videoId")
+                return@withContext null
+            }
+            val ordered = orderCandidateAudioStreams(audioStreams, "AAC")
+            val chosen = ordered.firstOrNull() ?: audioStreams[0]
+            val mime = chosen.format?.mimeType ?: "audio/mp4"
+            val hint = extractClientHint(chosen.content)
+            cacheStream("yt_prev_$videoId", chosen.content, mime, chosen.averageBitrate / 1000)
+            Log.i(TAG, "Preview stream resuelto | videoId=$videoId | client=$hint | mime=$mime | kbps=${chosen.averageBitrate / 1000}")
+            return@withContext PreviewStream(
+                url = chosen.content,
+                headers = mapOf("User-Agent" to userAgentForClient(hint)),
+                clientHint = hint
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Error obteniendo preview para videoId=$videoId: ${e.javaClass.simpleName}: ${e.message}")
             return@withContext null
         }
     }
+
+    suspend fun getAudioStreamUrl(videoId: String): String? = getPreviewStream(videoId)?.url
 
     suspend fun searchYouTube(query: String): List<com.nasmusicdrop.app.data.model.SearchResultItem> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()

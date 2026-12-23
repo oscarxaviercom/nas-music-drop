@@ -258,7 +258,7 @@ fun SearchScreen(
                                 isPlaying = currentPlayingId == item.videoId && isPlaying,
                                 isLoading = currentPlayingId == item.videoId && isLoadingAudio,
                                 onPlayPause = {
-                                    viewModel.previewPlayer.playPreview(item.videoId, item.cleanTitle)
+                                    viewModel.previewPlayer.playPreview(item.videoId, item.cleanTitle, context)
                                 },
                                 onDownload = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

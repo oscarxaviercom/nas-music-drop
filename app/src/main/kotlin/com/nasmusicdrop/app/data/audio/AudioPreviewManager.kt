@@ -1,7 +1,9 @@
 package com.nasmusicdrop.app.data.audio
 
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.net.Uri
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,7 +44,7 @@ object AudioPreviewManager {
     private val _durationMs = MutableStateFlow(0L)
     val durationMs: StateFlow<Long> = _durationMs.asStateFlow()
 
-    fun playPreview(videoId: String, title: String) {
+    fun playPreview(videoId: String, title: String, context: Context? = null) {
         if (_currentTrackId.value == videoId) {
             // Si ya es el track actual, alternar play/pause
             if (_isPlaying.value) {
@@ -63,19 +65,27 @@ object AudioPreviewManager {
         _currentPositionMs.value = 0L
         _durationMs.value = 0L
 
+        val appContext = context?.applicationContext
         scope.launch(Dispatchers.IO) {
-            val streamUrl = YouTubeExtractor.getAudioStreamUrl(videoId)
+            val preview = YouTubeExtractor.getPreviewStream(videoId, forceRefresh = false)
             launch(Dispatchers.Main) {
                 if (reqId != requestCounter) {
                     return@launch
                 }
-                if (streamUrl == null) {
+                if (preview == null) {
                     _isLoading.value = false
                     _currentTrackId.value = null
                     Log.e(TAG, "No se pudo obtener la URL de streaming para preview de: $videoId")
                     return@launch
                 }
-                prepareAndStart(reqId, streamUrl)
+                prepareAndStart(
+                    reqId = reqId,
+                    dataSource = preview.url,
+                    headers = preview.headers,
+                    context = appContext,
+                    retryVideoId = videoId,
+                    retryTitle = title
+                )
             }
         }
     }
@@ -104,7 +114,14 @@ object AudioPreviewManager {
         }
     }
 
-    private fun prepareAndStart(reqId: Long, dataSource: String) {
+    private fun prepareAndStart(
+        reqId: Long,
+        dataSource: String,
+        headers: Map<String, String> = emptyMap(),
+        context: Context? = null,
+        retryVideoId: String? = null,
+        retryTitle: String? = null
+    ) {
         try {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
@@ -113,7 +130,11 @@ object AudioPreviewManager {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(dataSource)
+                if (dataSource.startsWith("http", ignoreCase = true) && context != null && headers.isNotEmpty()) {
+                    setDataSource(context, Uri.parse(dataSource), headers)
+                } else {
+                    setDataSource(dataSource)
+                }
                 setOnPreparedListener { player ->
                     if (reqId != requestCounter) {
                         try { player.release() } catch (_: Exception) {}
@@ -132,8 +153,34 @@ object AudioPreviewManager {
                     onTrackCompleted?.invoke()
                 }
                 setOnErrorListener { _, what, extra ->
-                    Log.e(TAG, "Error en MediaPlayer: what=$what, extra=$extra")
-                    stopPreview()
+                    Log.e(TAG, "Error en MediaPlayer: what=$what, extra=$extra (retry=${retryVideoId != null})")
+                    if (retryVideoId != null && reqId == requestCounter) {
+                        // Liberar el reproductor actual y reintentar una vez con URL fresca
+                        try { mediaPlayer?.release() } catch (_: Exception) {}
+                        mediaPlayer = null
+                        _isLoading.value = true
+                        _isPlaying.value = false
+                        scope.launch(Dispatchers.IO) {
+                            val fresh = YouTubeExtractor.getPreviewStream(retryVideoId, forceRefresh = true)
+                            launch(Dispatchers.Main) {
+                                if (reqId != requestCounter) return@launch
+                                if (fresh == null) {
+                                    stopPreview()
+                                    return@launch
+                                }
+                                prepareAndStart(
+                                    reqId = reqId,
+                                    dataSource = fresh.url,
+                                    headers = fresh.headers,
+                                    context = context,
+                                    retryVideoId = null,
+                                    retryTitle = retryTitle
+                                )
+                            }
+                        }
+                    } else {
+                        stopPreview()
+                    }
                     true
                 }
                 prepareAsync()
